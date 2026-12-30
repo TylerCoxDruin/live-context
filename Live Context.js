@@ -1,48 +1,50 @@
 // Variables used by Scriptable.
-// icon-color: deep-blue; icon-glyph: magic;
+// These must be at the very top of the file. Do not edit.
+// icon-color: teal; icon-glyph: sf:message.badge.circle.fill;
 
-// Live Context — a modern, single-file "At a Glance" widget for Scriptable.
-// Formerly "Pixel Widget"; existing settings/cache/background files carry
-// over automatically (see migrateStorageLayout).
+// Live Context 2.0: one widget that shows what matters right now, on the Home Screen and Lock Screen.
+// Copyright (c) 2026 TCD. MIT License: free to use, change and share, as long as this notice stays.
+// No warranty. Full text: https://opensource.org/license/mit
+//
+// Setup: run this script once in Scriptable and follow the steps.
+// Everything is changed from Edit Settings when you run it. Your settings stay in Scriptable's own folder.
+//
+// Services (all free, no account): weather and air quality from Open-Meteo (open-meteo.com, CC BY 4.0), US storm
+// warnings from the National Weather Service, addresses from OpenStreetMap, driving times from OSRM. Stock prices come
+// from Yahoo Finance. The last three are only contacted if you turn on places, travel or stocks. An OpenWeatherMap key
+// is optional.
 
 // MARK: - Configuration
 
+// "en-US" and "US" from the phone's own language and region, for first-time defaults.
+const PHONE_LOCALE = String(Device.locale() || "en_US").replace(/@.*/, "").replace(/_/g, "-");
+const PHONE_REGION = PHONE_LOCALE.split("-").slice(1).find((part) => /^[A-Z]{2}$/.test(part)) ?? "";
+const IN_US = PHONE_REGION === "US";
+
 const DEFAULT_SETTINGS = {
   weather: {
-    apiKey: "YOUR_OPENWEATHERMAP_API_KEY",
-    units: "imperial", // "imperial" | "metric" | "standard"
-    cityId: null, // OpenWeatherMap city ID; leave null to use device location
+    apiKey: "", // optional OpenWeatherMap key
+    units: ["US", "LR", "BS", "BZ", "KY", "PW", "FM", "MH"].includes(PHONE_REGION) ? "imperial" : "metric",
+    cityId: null, // OpenWeatherMap city ID, null = use your location
     cacheLimitMinutes: 30, // how long cached weather data stays fresh
-    // Real active alerts from the National Weather Service — free and
-    // keyless, unlike OpenWeatherMap's own alerts field (paid tier).
-    // US locations only.
-    severeAlertsEnabled: true,
-    // How long a new alert takes over the entire widget before demoting to
-    // a small ambient note under whatever's normally showing (see
-    // "MARK: - Severe Weather Alerts"). A "Watch" can run for hours — it
-    // shouldn't block the rest of the widget the whole time.
+    severeAlertsEnabled: IN_US,
     severeAlertProminentMinutes: 20,
-    // Free, keyless daily/15-minute forecast data from Open-Meteo — powers
-    // the rain nowcast, morning high, temp-swing heads-up, and UV alerts.
-    // Master switch; each of those features also has its own toggle.
     forecastEnabled: true,
   },
   user: {
     name: "there",
-    locale: "en-US",
-    birthday: null, // "MM-DD", e.g. "03-15"; null = no personalized birthday message
+    locale: PHONE_LOCALE,
+    birthday: null, // MM-DD, null = off
   },
   behavior: {
     eventLookaheadHours: 6, // how far ahead to look for upcoming calendar events
     largeAgendaEnabled: true, // the "Coming up" event list under the main content on the large widget
+    reminderChecklistEnabled: true, // large/Duo Glance: today's due reminders, tap one to finish it
     eventAlertEnabled: true, // whether an upcoming event can take over the widget
-    lowBatteryThreshold: 0.2, // battery fraction (0-1) considered "low"
+    lowBatteryThreshold: 0.2, // battery level counted as low, 0 to 1
     batteryAlertEnabled: true, // whether low battery can take over the widget
     weatherAlertEnabled: true, // whether active precipitation can take over the widget
     showDate: !Device.isPad(), // iPad's status bar already shows the date, so default it off there
-    // Rain nowcast now runs on Open-Meteo's free 15-minute precipitation
-    // data (see forecastEnabled above) — on by default since it no longer
-    // needs OpenWeatherMap's paid One Call subscription.
     rainNowcastEnabled: true,
     rainNowcastLookaheadMinutes: 30, // how soon rain must be to trigger the alert
     feelsLikeEnabled: true, // show "Feels 97°F" instead of the raw temp when they diverge notably
@@ -51,196 +53,133 @@ const DEFAULT_SETTINGS = {
     tempSwingThresholdDegrees: 15, // how big the swing must be, in your temperature units
     uvAlertEnabled: true, // daytime heads-up when today's max UV index is extreme
     uvAlertThreshold: 8, // UV index at or above which the alert shows
-    aqiAlertEnabled: true, // heads-up when air quality is unhealthy (US AQI scale)
-    aqiAlertThreshold: 101, // US AQI at or above which the alert shows (101 = unhealthy for sensitive groups)
-    // Weekday-morning commute estimate to the Work address in Places —
-    // same route-based estimate (with straight-line fallback) as
-    // travelEstimateEnabled below, so also off by default.
+    // The hour before sunset, from the sun times the weather fetch already returns.
+    sunsetAlertEnabled: true,
+    sunsetLeadMinutes: 90, // how long before sunset the card starts showing
+    aqiAlertEnabled: true, // heads-up when air quality is unhealthy
+    aqiAlertThreshold: 101, // US AQI at or above which the alert shows
     commuteEstimateEnabled: false,
-    // Data fed in from iOS/iPadOS Shortcuts automations, via the separate
-    // "Live Context Bridge.js" script — see its own file for what each
-    // Shortcut needs to send. Every piece is independently optional; none
-    // of this does anything unless you've actually built the matching
-    // Shortcut, since Live Context itself never triggers or waits on one.
+    eveningCommuteEnabled: true,
     shortcutArrivalEnabled: true, // prefer an instant Shortcuts "arrived" flag over the polling geofence, when fresh
     shortcutArrivalFreshMinutes: 20, // how long an arrival flag stays valid before being ignored as stale
     shortcutStepsEnabled: false,
     shortcutStepsFreshMinutes: 90,
-    shortcutWeatherEnabled: false, // prefer Shortcuts-sourced weather (e.g. Apple's own) over the OpenWeatherMap fetch, when fresh
+    shortcutWeatherEnabled: false, // prefer Shortcuts-sourced weather
     shortcutWeatherFreshMinutes: 30,
-    shortcutSleepEnabled: false, // last night's sleep total, from Health — a once-a-day stat, so this stays fresh most of the day
+    shortcutSleepEnabled: false, // last night's sleep total, from Health
     shortcutSleepFreshMinutes: 720,
-    shortcutActivityEnabled: false, // today's Activity rings (exercise/stand/active calories)
+    shortcutActivityEnabled: false, // today's Activity rings
     shortcutActivityFreshMinutes: 180,
-    shortcutNowPlayingEnabled: false, // currently playing song/podcast — goes stale fast, so this window is deliberately short
+    shortcutNowPlayingEnabled: false, // song or podcast playing now
     shortcutNowPlayingFreshMinutes: 10,
-    shortcutMessageEnabled: false, // generic freeform message from any Shortcut you build — see Live Context Bridge.js's "message" type
+    shortcutMessageEnabled: false, // any message from your own Shortcut
     shortcutMessageFreshMinutes: 60,
-    shortcutFocusEnabled: false, // current Focus mode fed in from Shortcuts Focus automations — a sleep-ish Focus forces Wind Down
-    shortcutFocusFreshMinutes: 480, // backstop only — the focusOff automation is what normally clears it
-    shortcutAlarmEnabled: false, // next alarm from Shortcuts, shown on the Wind Down screen; self-expires once the time passes
-    // Tapping certain states can run a named Shortcut instead of opening
-    // an app — e.g. a "Low Power Mode" shortcut when battery's low. Blank
-    // means that state keeps its normal tap-to-open behavior.
+    shortcutFocusEnabled: false, // current Focus from Shortcuts
+    shortcutFocusFreshMinutes: 480,
+    shortcutAlarmEnabled: false, // next alarm from Shortcuts, shown on the Wind Down screen
     batteryShortcutName: "",
     windDownShortcutName: "",
     windDownEnabled: true, // whether the nightly dark reminder screen ever takes over
-    windDownStartHour: 22, // hour of day (0-23) wind-down begins
-    windDownEndHour: 5, // hour of day (0-23) wind-down ends
+    windDownStartHour: 22, // hour it starts, 0 to 23
+    windDownEndHour: 5, // hour it ends, 0 to 23
     windDownUseSunset: false, // when on, wind-down begins at today's actual sunset hour instead of the fixed one above
     windDownMessage: "Plug in and get some rest",
     windDownChargeReminderEnabled: true, // remind to charge at wind-down when the battery won't comfortably last the night
     windDownChargeThresholdPercent: 30, // battery percent at or below which that reminder shows
     windDownTomorrowEnabled: true, // show tomorrow's first event during wind-down
     windDownMoonPhaseEnabled: true, // use tonight's actual moon phase as the wind-down icon on clear nights
-    calendarIds: [], // calendar identifiers to include; empty means all calendars
-    holidayAlertEnabled: true, // whether a recognized US holiday gets its own greeting
+    calendarIds: [], // calendar identifiers to include
+    littleMomentsEnabled: true, // Minimal look: a rare line on days like a full moon, when nothing else needs you
+    holidayAlertEnabled: IN_US, // whether a recognized US holiday gets its own greeting
     contactBirthdaysEnabled: true, // whether a birthday on the auto-generated Contacts "Birthdays" calendar takes over the widget
-    reminderAlertEnabled: false, // off by default — routine daily reminders would otherwise hijack the widget constantly
-    // Fallback speed for travel estimates when the road-route lookup
-    // fails: straight-line distance divided by this average speed. Not
-    // real traffic/routing data — that needs a paid directions API — so
-    // it's an approximation, off by default so nobody mistakes it for one.
+    reminderAlertEnabled: true, // a due reminder can take over the widget
+    conflictAlertEnabled: true,
+    eventWeatherEnabled: true,
+    reminderLeadHours: 3,
+    reminderOverdueHours: 12,
     travelEstimateEnabled: false,
     assumedTravelSpeedMph: 25,
-    // An event whose title matches any of these (case-insensitive regex)
-    // patterns jumps straight to the top of the whole priority stack,
-    // searched over highValueLookaheadHours rather than eventLookaheadHours.
+    leaveByAlertEnabled: false,
+    leaveByBufferMinutes: 5, // padding for parking, walking in, etc.
+    leaveByLeadMinutes: 30, // how long before leave time the alert appears
+    rainLaterEnabled: true,
+    rainLaterThresholdPercent: 60, // chance of rain at or above which it's worth mentioning
     highValueEventAlertEnabled: true,
     highValueKeywords: ["urgent", "asap", "interview", "flight", "birthday", "anniversary", "deadline"],
     highValueLookaheadHours: 72, // wider net than eventLookaheadHours, since these matter days out
+    highValueDisplayHours: 24,
+    sameDayEventsOnly: true,
     arrivalMessageLingerMinutes: 15, // how long the "Welcome to..." message keeps showing after an event starts
-    iconStyle: "glyph", // "glyph" (system SF Symbols) | "emoji"
-    textAlignment: "center", // "left" | "center" | "right" — every row, every widget size
-    // Custom ordering for the priority cascade, or null for the built-in
-    // default order (see DEFAULT_PRIORITY_ORDER — declared later in the
-    // file, which is also why this can't reference it directly here).
-    // Edited via Settings > Priorities, not typed by hand.
+    iconStyle: "glyph", // glyph or emoji
+    textAlignment: "center", // "left" | "center" | "right"
     priorityOrder: null,
-    // Set per-widget via the parameter ({"pin": "steps"}), never stored —
-    // pins that one widget to a single state, cascade fallback when the
-    // state has no data.
     pinnedState: null,
-    // Medium/large widgets show the next couple of applicable states as
-    // small chips under the primary card — the actual At a Glance
-    // structure (one main card plus quiet secondary chips) rather than
-    // strictly one thing at a time.
     multiCardEnabled: true,
-    // Lock Screen widgets check what the other accessory widgets last
-    // showed (via the shared cache) and pick something different when
-    // they can — see accessoryExcludedPriorities.
-    lockTeamworkEnabled: true,
-    // The user telling us Apple's own weather complication is already on
-    // their Lock Screen — undetectable from code.
     lockScreenShowsWeather: false,
-    // Hour of day after which birthdays/holidays stop claiming the widget
-    // so other information gets a turn. 24 = all day, 0 = never.
     allDayCardEndHour: 12,
-    // Opt-in routine learning — see MARK: - Smart Priorities. Off by
-    // default: it collects (local-only) time-of-day usage patterns, and
-    // that should be a deliberate choice, not a surprise.
+    cardRotationEnabled: true,
+    cardRotationHoldMinutes: 90,
+    cardRotationRestMinutes: 90,
     smartPrioritiesEnabled: false,
-    // How data badges render — "filled" | "outlined" | "text". Filled is
-    // the classic solid-color pill. The other two exist because some Home
-    // Screen icon styles (iOS 26's "Clear," confirmed by direct testing)
-    // strip the color out of a pill's background fill entirely, turning
-    // every filled badge blank. Both alternatives are confirmed to survive
-    // Clear: "outlined" (a colored border with white text, no fill to
-    // strip — the recommended choice there, since it keeps the badge look)
-    // and "text" (plain text, no badges at all). Replaces the older
-    // plainTextPillsEnabled boolean, which sanitizeSettings still migrates.
+    // Which of the two layouts renders the widget.
+    layout: "minimal", // "classic" | "glance" | "minimal"
+    // The hours a greeting is worth the headline, in "glance".
+    greetingStartHour: 5,
+    greetingEndHour: 10,
     pillStyle: "filled",
-    // Optional darkening baked into the background image for legibility on
-    // very bright wallpapers — "off" | "subtle" | "standard". Off by
-    // default: any dimming makes the widget region visibly darker than the
-    // wallpaper around it, breaking the seamless-transparency effect (the
-    // per-glyph text shadows handle legibility on their own for most
-    // wallpapers).
     backgroundDimming: "off",
-    // Tapping the widget opens whatever app matches what's currently shown
-    // (Calendar for an event, Maps for a nearby place, etc.) — see
-    // resolveWidgetURL. Some states have no confident deep link (battery,
-    // holiday, reminders) and just do nothing when tapped either way.
     tapToOpenEnabled: true,
-    // Set via the settings menu's image picker, not typed — true once an
-    // image has been imported (see MARK: - Background Image).
+    // Activity ring goals when the Shortcut doesn't send its own.
+    activityMoveGoal: 500,
+    activityExerciseGoal: 30,
+    activityStandGoal: 12,
+    widgetActionsEnabled: true,
+    progressBarsEnabled: true,
     backgroundImageEnabled: false,
-    // Text color over a background image. White + the per-glyph text
-    // shadows read fine on most wallpapers; "dark" is for genuinely bright
-    // ones (see also backgroundDimming below for a stronger measure).
-    backgroundImageTextColor: "white", // "white" | "dark"
-    // Pills normally supply their own vivid fill (see PILL_COLORS), so
-    // white pill text is right almost always — separate from
-    // backgroundImageTextColor above. This is only for a Home Screen
-    // transparency/"Liquid Glass" style that overrides the pills' own fill
-    // to solid white, which nothing here can detect (no API surfaces it) —
-    // pick "dark" by eye if pills go blank/unreadable in that style.
+    transparentBackground: true,
+    glassEdge: "off", // "off" | "dark" | "medium" | "light" | "night"
+    // Text color over a background image.
+    backgroundImageTextColor: "white", // "white" | "dark" | "auto"
     backgroundImagePillTextColor: "white", // "white" | "dark"
-    // The per-glyph shadow applied to every line of text (and pill/date-
-    // badge text) while a background image is set — see
-    // resolvedTextShadow/resolvedPillTextShadow. On by default since it's
-    // pure upside in the normal case, but it does add a soft dark/light
-    // halo around every letter, which not everyone wants purely stylistically
-    // — this turns it off entirely, independent of the two colors above.
     backgroundImageTextShadowEnabled: true,
-    // A second, optional background image matching the Home Screen's Dark
-    // Mode wallpaper — Device.isUsingDarkAppearance() exists in Scriptable,
-    // but is explicitly documented as unsupported inside a widget (exactly
-    // where this matters most), so there's no reliable way to read the
-    // device's *actual current* appearance from here. This schedule is the
-    // best available substitute — see isDarkBackgroundTime.
     darkBackgroundImageEnabled: false,
     darkBackgroundUseSunset: false, // when on, uses today's real sunset/sunrise instead of the fixed hours below
-    darkBackgroundStartHour: 20, // hour of day (0-23) the dark background begins
-    darkBackgroundEndHour: 7, // hour of day (0-23) the dark background ends
+    darkBackgroundStartHour: 20,
+    darkBackgroundEndHour: 7,
   },
   location: {
     geofenceEnabled: false, // off until at least one address below is set
     radiusMeters: 150,
-    // How long the "At Home/Work/Gym" card keeps claiming the widget after
-    // arrival before quietly stepping aside for other states. 0 = the
-    // whole visit — but sitting at work for eight hours doesn't need eight
-    // hours of being told so.
     geofenceLingerMinutes: 45,
-    // "context" (default): place detection feeds the smart logic but never
-    // claims the widget — being told you're at home isn't information.
-    // "show": the old behavior, an "At Home/Work/Gym · since 9:02" card.
     placeCardMode: "context",
-    // Plain street addresses rather than lat/lon — geocoded on demand (and
-    // cached, since geocoding needs the network) via Nominatim; see
-    // geocodeAddress / geocodeViaNominatim.
     homeAddress: "",
     workAddress: "",
     gymAddress: "",
-    // The calendar your actual work shifts appear on (a scheduling app's
-    // synced calendar, a shared calendar, etc.) — when set, the morning
-    // commute estimate only shows on days with a real shift on this
-    // calendar, not just any weekday morning. See isWorkDayToday. Blank
-    // (the default) preserves the old any-weekday-morning behavior, since
-    // most people don't have a dedicated shift calendar to point at.
     workScheduleCalendarId: "",
+    workScheduleCalendarTitle: "",
+    // Which days you actually work, as JS weekday numbers (0 = Sunday).
+    workDays: [1, 2, 3, 4, 5],
   },
   stocks: {
     enabled: true, // inert until tickers are added below
-    tickers: [], // up to 4 symbols, e.g. ["AAPL", "TSLA"]
+    tickers: [], // up to 4 symbols
     displayMinutes: 60, // how long after market close the recap stays on the widget
   },
 };
 
-// A per-widget parameter can override any setting: either a JSON object
-// (e.g. `{"weather":{"units":"metric"}}`) or a bare string/number treated
-// as an OpenWeatherMap city ID shorthand.
 function parseWidgetParameter(rawParameter) {
   if (!rawParameter) return {};
+  if (/^\s*[1-4]\s*$/.test(String(rawParameter))) return { behavior: { lockSlot: Number(rawParameter) } };
+
+  // One widget can have its own look: type "minimal", "glance" or "classic" as its Parameter.
+  const [look, text, ...extra] = String(rawParameter).trim().toLowerCase().split(/[\s,]+/);
+  if (["minimal", "glance", "classic"].includes(look) && !extra.length && [undefined, "white", "dark", "auto"].includes(text)) {
+    return { behavior: { layout: look, ...(text ? { backgroundImageTextColor: text } : {}) } };
+  }
 
   try {
     const parsed = JSON.parse(rawParameter);
     if (typeof parsed === "object" && parsed !== null) {
-      // {"pin": "steps"} locks this one widget to a single state (with
-      // cascade fallback when it has no data) — the Lock Screen
-      // complication pattern: three circles pinned to steps, weather,
-      // battery. Extracted here so it can sit alongside normal setting
-      // overrides in the same parameter.
       const { pin, ...rest } = parsed;
       if (pin != null) {
         rest.behavior = { ...(rest.behavior ?? {}), pinnedState: String(pin) };
@@ -248,7 +187,6 @@ function parseWidgetParameter(rawParameter) {
       return rest;
     }
   } catch {
-    // Not JSON — fall through to the city ID shorthand below.
   }
   return { weather: { cityId: rawParameter } };
 }
@@ -263,12 +201,6 @@ function mergeSettings(...layers) {
   }));
 }
 
-// Repairs numeric settings that may have been corrupted by older builds:
-// before the settings menu validated numeric input, a bad entry could save
-// as NaN, which JSON serializes as null — and a stored null *overrides*
-// the default during the merge above. A null eventLookaheadHours, for
-// example, silently made the calendar window zero hours wide: no events
-// would ever show, with no error anywhere.
 function sanitizeSettings(s) {
   const orNum = (value, fallback) => (Number.isFinite(value) ? value : fallback);
   const d = DEFAULT_SETTINGS;
@@ -288,6 +220,9 @@ function sanitizeSettings(s) {
   s.behavior.highValueLookaheadHours = orNum(s.behavior.highValueLookaheadHours, d.behavior.highValueLookaheadHours);
   s.behavior.arrivalMessageLingerMinutes = orNum(s.behavior.arrivalMessageLingerMinutes, d.behavior.arrivalMessageLingerMinutes);
   s.location.radiusMeters = orNum(s.location.radiusMeters, d.location.radiusMeters);
+  s.location.workDays = Array.isArray(s.location.workDays)
+    ? [...new Set(s.location.workDays.map(Number).filter((day) => Number.isInteger(day) && day >= 0 && day <= 6))].sort()
+    : [...d.location.workDays];
   s.location.geofenceLingerMinutes = orNum(s.location.geofenceLingerMinutes, d.location.geofenceLingerMinutes);
   if (!["context", "show"].includes(s.location.placeCardMode)) {
     s.location.placeCardMode = d.location.placeCardMode;
@@ -301,25 +236,21 @@ function sanitizeSettings(s) {
   if (s.behavior.pinnedState != null && !DEFAULT_PRIORITY_ORDER.includes(s.behavior.pinnedState)) {
     s.behavior.pinnedState = null;
   }
-  // normalizePriorityOrder tolerates junk entries inside a valid array,
-  // but a non-array value (bad hand-typed parameter JSON) is reset here
-  // so it doesn't linger in the stored settings forever.
   if (s.behavior.priorityOrder != null && !Array.isArray(s.behavior.priorityOrder)) {
     s.behavior.priorityOrder = null;
   }
   if (!["off", "subtle", "standard"].includes(s.behavior.backgroundDimming)) {
     s.behavior.backgroundDimming = d.behavior.backgroundDimming;
   }
-  // Migrates the older plainTextPillsEnabled boolean into pillStyle —
-  // anyone who had turned it on keeps their plain-text pills without
-  // touching a setting.
+  if (s.behavior.layout === "focus") s.behavior.layout = "glance";
+  if (!["classic", "glance", "minimal"].includes(s.behavior.layout)) {
+    s.behavior.layout = d.behavior.layout;
+  }
+  s.behavior.greetingStartHour = clamp(orNum(s.behavior.greetingStartHour, d.behavior.greetingStartHour), 0, 24);
+  s.behavior.greetingEndHour = clamp(orNum(s.behavior.greetingEndHour, d.behavior.greetingEndHour), 0, 24);
   if (!["filled", "outlined", "text"].includes(s.behavior.pillStyle)) {
     s.behavior.pillStyle = s.behavior.plainTextPillsEnabled === true ? "text" : d.behavior.pillStyle;
   }
-  // The settings menu itself can only ever produce a valid value now (see
-  // its own get/apply mapping), but a per-widget parameter override is
-  // hand-typed JSON — easy to type the human label ("celsius") instead of
-  // the internal one ("metric") there, so this guards that entry point too.
   if (!VALID_WEATHER_UNITS.includes(s.weather.units)) {
     s.weather.units = d.weather.units;
   }
@@ -332,12 +263,18 @@ function sanitizeSettings(s) {
   s.behavior.shortcutMessageFreshMinutes = orNum(s.behavior.shortcutMessageFreshMinutes, d.behavior.shortcutMessageFreshMinutes);
   s.behavior.shortcutFocusFreshMinutes = orNum(s.behavior.shortcutFocusFreshMinutes, d.behavior.shortcutFocusFreshMinutes);
   s.behavior.allDayCardEndHour = clamp(orNum(s.behavior.allDayCardEndHour, d.behavior.allDayCardEndHour), 0, 24);
+  s.behavior.reminderLeadHours = Math.max(orNum(s.behavior.reminderLeadHours, d.behavior.reminderLeadHours), 0);
+  s.behavior.reminderOverdueHours = Math.max(orNum(s.behavior.reminderOverdueHours, d.behavior.reminderOverdueHours), 0);
+  s.behavior.highValueDisplayHours = Math.max(orNum(s.behavior.highValueDisplayHours, d.behavior.highValueDisplayHours), 0);
+  s.behavior.sunsetLeadMinutes = clamp(orNum(s.behavior.sunsetLeadMinutes, d.behavior.sunsetLeadMinutes), 5, 240);
+  s.behavior.leaveByBufferMinutes = Math.max(orNum(s.behavior.leaveByBufferMinutes, d.behavior.leaveByBufferMinutes), 0);
+  s.behavior.leaveByLeadMinutes = Math.max(orNum(s.behavior.leaveByLeadMinutes, d.behavior.leaveByLeadMinutes), 1);
+  s.behavior.rainLaterThresholdPercent = clamp(orNum(s.behavior.rainLaterThresholdPercent, d.behavior.rainLaterThresholdPercent), 1, 100);
+  s.behavior.cardRotationHoldMinutes = Math.max(orNum(s.behavior.cardRotationHoldMinutes, d.behavior.cardRotationHoldMinutes), MIN_REFRESH_MINUTES);
+  s.behavior.cardRotationRestMinutes = Math.max(orNum(s.behavior.cardRotationRestMinutes, d.behavior.cardRotationRestMinutes), 0);
   return s;
 }
 
-// Settings are assembled fresh on every call, from lowest to highest priority:
-// the built-in defaults, anything the user saved via the settings menu, and
-// (highest priority) a one-off per-widget parameter.
 function getCurrentSettings() {
   return sanitizeSettings(
     mergeSettings(DEFAULT_SETTINGS, loadStoredSettings(), parseWidgetParameter(args.widgetParameter))
@@ -347,13 +284,7 @@ function getCurrentSettings() {
 // MARK: - File System / Cache
 
 const CACHE_FILENAME = "live-context-cache.json";
-const LEGACY_CACHE_FILENAME = "pixel-widget-cache.json"; // pre-rename name — see migrateStorageLayout
 
-// Prefer iCloud so the cache follows the user across devices, but fall back
-// to local storage if iCloud Drive isn't set up on this device. Memoized —
-// the iCloud probe (constructing the FileManager and checking its
-// documents directory) is pure overhead to repeat on the 10+ calls a
-// single render makes.
 let fileManagerMemo = null;
 function getFileManager() {
   if (fileManagerMemo) return fileManagerMemo;
@@ -367,103 +298,40 @@ function getFileManager() {
   return fileManagerMemo;
 }
 
-// An iCloud-synced file can exist as a remote placeholder that hasn't been
-// materialized on this device yet; reading it in that state returns
-// nothing useful. Every read of a possibly-iCloud file goes through this
-// first. No-op for local files.
 function ensureFileDownloaded(fm, path) {
   if (fm.isFileStoredIniCloud(path) && !fm.isFileDownloaded(path)) {
     fm.downloadFileFromiCloud(path);
   }
 }
 
-// Everything this project stores lives in its own folder inside
-// Scriptable's documents directory instead of littering the root — one
-// place in the Files app, one place to delete for a clean slate. Kept in
-// sync with the same constant in Live Context Bridge.js.
+// iOS evicts rarely-used iCloud Drive files to reclaim space, leaving a placeholder behind.
+async function prepareStorage() {
+  const fm = getFileManager();
+  const pending = [];
+  for (const name of [SETTINGS_FILENAME, CACHE_FILENAME]) {
+    const path = storagePath(name);
+    if (fm.fileExists(path) && fm.isFileStoredIniCloud(path) && !fm.isFileDownloaded(path)) {
+      pending.push(fm.downloadFileFromiCloud(path).catch((e) => console.warn(`Couldn't download ${name}: ${e}`)));
+    }
+  }
+  if (pending.length) await Promise.all(pending);
+}
+
 const STORAGE_DIRECTORY_NAME = "Live Context";
 
+let storageDirectoryMemo = null;
 function getStorageDirectory() {
+  if (storageDirectoryMemo) return storageDirectoryMemo;
   const fm = getFileManager();
   const dir = fm.joinPath(fm.documentsDirectory(), STORAGE_DIRECTORY_NAME);
   if (!fm.isDirectory(dir)) fm.createDirectory(dir, true);
+  storageDirectoryMemo = dir;
   return dir;
 }
 
 function storagePath(filename) {
   const fm = getFileManager();
   return fm.joinPath(getStorageDirectory(), filename);
-}
-
-// One-time tidy-up of everything earlier versions scattered across the
-// root of Scriptable's folder, into the "Live Context" directory:
-//  - current live-context-* files at the root move into the folder
-//  - old pixel-widget-* files either become the current file (when the
-//    folder doesn't have one yet — the original rename migration) or get
-//    stashed untouched in a legacy/ subfolder, so the root ends up clean
-//    without destroying anything
-//  - root-level scrimmed background renders are just deleted; they're
-//    regenerable caches
-// Safe to run every launch: once the root is clean, each check below is a
-// cheap fileExists()/listContents() and nothing more.
-function migrateStorageLayout() {
-  const fm = getFileManager();
-  const root = fm.documentsDirectory();
-
-  const currentByLegacy = [
-    [LEGACY_CACHE_FILENAME, CACHE_FILENAME],
-    [LEGACY_SETTINGS_FILENAME, SETTINGS_FILENAME],
-    [LEGACY_BACKGROUND_IMAGE_FILENAMES.light, BACKGROUND_IMAGE_FILENAMES.light],
-    [LEGACY_BACKGROUND_IMAGE_FILENAMES.dark, BACKGROUND_IMAGE_FILENAMES.dark],
-  ];
-
-  // Current-name files sitting at the root (written by pre-folder
-  // versions) move straight in, unless the folder already has that file.
-  for (const [, name] of currentByLegacy) {
-    const rootPath = fm.joinPath(root, name);
-    const newPath = storagePath(name);
-    if (!fm.fileExists(rootPath)) continue;
-    try {
-      ensureFileDownloaded(fm, rootPath);
-      if (fm.fileExists(newPath)) fm.remove(rootPath); // folder copy is newer authority
-      else fm.move(rootPath, newPath);
-    } catch (e) {
-      console.warn(`Couldn't move ${name} into ${STORAGE_DIRECTORY_NAME}: ${e}`);
-    }
-  }
-
-  // Legacy Pixel Widget files: promote when the folder lacks the current
-  // file, otherwise stash in legacy/ so the root is clean but nothing is
-  // destroyed.
-  for (const [legacyName, currentName] of currentByLegacy) {
-    const legacyPath = fm.joinPath(root, legacyName);
-    if (!fm.fileExists(legacyPath)) continue;
-    try {
-      ensureFileDownloaded(fm, legacyPath);
-      const currentPath = storagePath(currentName);
-      if (!fm.fileExists(currentPath)) {
-        fm.move(legacyPath, currentPath);
-      } else {
-        const legacyDir = storagePath("legacy");
-        if (!fm.isDirectory(legacyDir)) fm.createDirectory(legacyDir, true);
-        fm.move(legacyPath, fm.joinPath(legacyDir, legacyName));
-      }
-    } catch (e) {
-      console.warn(`Couldn't relocate ${legacyName}: ${e}`);
-    }
-  }
-
-  // Root-level scrimmed renders (either era's prefix) are derived caches —
-  // delete rather than move, they regenerate on demand.
-  try {
-    for (const name of fm.listContents(root)) {
-      if (name.startsWith("live-context-background-scrimmed-") || name.startsWith("pixel-widget-background-scrimmed-")) {
-        fm.remove(fm.joinPath(root, name));
-      }
-    }
-  } catch (e) {
-    console.warn(`Couldn't clean up scrimmed renders: ${e}`);
-  }
 }
 
 function readJSONFile(filename, fallback) {
@@ -474,10 +342,6 @@ function readJSONFile(filename, fallback) {
   try {
     ensureFileDownloaded(fm, path);
     const parsed = JSON.parse(fm.readString(path));
-    // JSON.parse("null") succeeds (null is valid JSON) and so does any
-    // other non-object JSON value, which would silently skip the fallback
-    // below and hand callers something like `null` instead of `{}` —
-    // exactly what crashed mergeSettings() with "layer.weather" on null.
     return parsed !== null && typeof parsed === "object" ? parsed : fallback;
   } catch (e) {
     console.warn(`Couldn't read ${filename}, using fallback: ${e}`);
@@ -496,60 +360,46 @@ function writeJSONFile(filename, data) {
 }
 
 // The cache file, parsed once per run and shared by every reader/writer.
-// Two reasons this is a memo rather than a fresh read each time:
-//  1. A single render hits the cache 3-6+ times (weather, minutely
-//     forecast, geocode lookups) — re-reading and re-parsing the whole
-//     JSON file from disk for each is pure waste on a widget refresh
-//     budget.
-//  2. checkEventArrival and checkGeofence run concurrently (Promise.all),
-//     each doing read-modify-write on this same file under different
-//     keys. With independent reads, whichever wrote second would clobber
-//     the first's entry (a lost update across the awaits). Sharing one
-//     in-memory object makes concurrent writers additive instead.
-// Script runs are short-lived processes, so cross-run staleness isn't a
-// concern.
 let cacheFileMemo = null;
 function loadCacheFile() {
   if (cacheFileMemo === null) cacheFileMemo = readJSONFile(CACHE_FILENAME, {});
   return cacheFileMemo;
 }
 
-// Stores `data` under `key` with the current timestamp. Before writing,
-// merges with whatever is on disk right now, newest timestamp winning per
-// key — the Bridge script can write to this same file at any moment (a
-// Shortcuts automation firing mid-render, e.g. an arrival flag landing
-// while iOS refreshes the widget on that same location change), and
-// writing the memoized copy wholesale would silently erase that entry.
+// Stores `data` under `key` with the current timestamp.
+let cacheDirty = false;
+const cacheDeletedKeys = new Set();
+
 function setCacheEntry(key, data) {
   const cache = loadCacheFile();
   cache[key] = { data, timestamp: Date.now() };
+  cacheDeletedKeys.delete(key);
+  cacheDirty = true;
+}
 
+// Merges with what's on disk, newest wins, then writes once.
+function flushCache() {
+  if (!cacheDirty || cacheFileMemo === null) return;
   const disk = readJSONFile(CACHE_FILENAME, {});
-  for (const [diskKey, diskEntry] of Object.entries(disk)) {
-    const memoEntry = cache[diskKey];
-    if (!memoEntry || (diskEntry?.timestamp ?? 0) > (memoEntry.timestamp ?? 0)) {
-      cache[diskKey] = diskEntry;
-    }
+  for (const [key, diskEntry] of Object.entries(disk)) {
+    if (cacheDeletedKeys.has(key)) continue;
+    const mine = cacheFileMemo[key];
+    if (!mine || (diskEntry?.timestamp ?? 0) > (mine.timestamp ?? 0)) cacheFileMemo[key] = diskEntry;
   }
-
-  writeJSONFile(CACHE_FILENAME, cache);
+  writeJSONFile(CACHE_FILENAME, cacheFileMemo);
+  cacheDirty = false;
+  cacheDeletedKeys.clear();
 }
 
 // Removes a single entry outright, rather than just letting it age out.
-// Needed when a setting changes the *meaning* of already-cached data (e.g.
-// switching Temperature Units) — OpenWeatherMap and Open-Meteo both convert
-// server-side based on a units query param, so the cached response is only
-// valid for whichever units it was originally fetched under. Without this,
-// flipping the setting would keep showing stale-unit numbers for up to a
-// full cache window instead of refreshing immediately.
 function clearCacheEntry(key) {
   const cache = loadCacheFile();
   delete cache[key];
-  writeJSONFile(CACHE_FILENAME, cache);
+  cacheDeletedKeys.add(key);
+  cacheDirty = true;
 }
 
 // Returns `{ data, ageMinutes, stale }` for `key`, or null if nothing is cached.
-// `stale` is true once the entry is older than maxAgeMinutes.
 function getCacheEntry(key, maxAgeMinutes) {
   const entry = loadCacheFile()[key];
   if (!entry) return null;
@@ -565,10 +415,13 @@ function getCacheEntry(key, maxAgeMinutes) {
 // MARK: - Settings Storage
 
 const SETTINGS_FILENAME = "live-context-settings.json";
-const LEGACY_SETTINGS_FILENAME = "pixel-widget-settings.json"; // pre-rename name — see migrateStorageLayout
 
 function loadStoredSettings() {
-  return readJSONFile(SETTINGS_FILENAME, {});
+  const saved = readJSONFile(SETTINGS_FILENAME, {});
+  if (saved.behavior && "windDownEnabled" in saved.behavior && !("layout" in saved.behavior)) {
+    saved.behavior = { ...saved.behavior, layout: "classic", transparentBackground: false };
+  }
+  return saved;
 }
 
 function saveStoredSettings(settings) {
@@ -577,44 +430,14 @@ function saveStoredSettings(settings) {
 
 // MARK: - Background Image
 
-// Pairs with the separate "Transparent & Blurred Widgets.js" utility: that
-// script is a one-time (or occasional — new wallpaper, moved widget)
-// wizard that screenshots the Home Screen and exports a cropped, blurred
-// PNG matching this exact widget's size/position. This section just picks
-// up whatever image it produced and uses it as the widget's background —
-// it doesn't run that wizard itself.
-//
-// "dark" is a second, optional slot for a background matching the Home
-// Screen's Dark Mode wallpaper (that script can export one of these too —
-// see its own Dark Mode step). Every function below is parameterized by
-// `variant` rather than duplicated, since the light and dark slots need
-// identical handling (scrim, cache, import, clear) — just against two
-// different files.
-//
-// Live Context Bridge.js's "background" type writes these same files (and
-// clears the scrimmed cache by filename prefix) so a Shortcut can replace
-// the background — if these filenames or the scrimmed naming pattern ever
-// change, update handleBackground there to match.
 const BACKGROUND_IMAGE_FILENAMES = {
   light: "live-context-background.png",
   dark: "live-context-background-dark.png",
 };
-// Pre-rename names — see migrateStorageLayout.
-const LEGACY_BACKGROUND_IMAGE_FILENAMES = {
-  light: "pixel-widget-background.png",
-  dark: "pixel-widget-background-dark.png",
-};
-
 function getBackgroundImagePath(variant) {
   return storagePath(BACKGROUND_IMAGE_FILENAMES[variant]);
 }
 
-// Optional darkening of the background image with a translucent black
-// overlay, for wallpapers so bright the per-glyph text shadows aren't
-// enough on their own. Off by default: any amount of dimming makes the
-// widget region permanently darker than the identical wallpaper around
-// it, which reads as a "dark tint" that defeats the seamless-transparency
-// effect people set the background up for in the first place.
 const BACKGROUND_DIMMING_OPACITY = { off: 0, subtle: 0.1, standard: 0.2 };
 
 function backgroundDimmingOpacity(settings) {
@@ -631,19 +454,10 @@ function applyLegibilityScrim(image, opacity) {
   return draw.getImage();
 }
 
-// The dimmed result is cached to its own file so the full-resolution
-// composite above runs once per imported image, not on every widget
-// refresh — image decoding + compositing is the biggest single allocation
-// in the memory-constrained widget process, and the result never changes
-// between imports. The opacity is baked into the filename so changing the
-// Background Dimming setting automatically invalidates the old render.
 function getScrimmedBackgroundPath(variant, opacity) {
   return storagePath(`live-context-background-scrimmed-${variant}-${opacity}.png`);
 }
 
-// Removes every cached dimmed render for the variant regardless of which
-// opacity produced it (the level may have changed since it was written) —
-// same prefix-matching approach Live Context Bridge.js uses.
 function clearScrimmedBackground(variant) {
   const fm = getFileManager();
   const dir = getStorageDirectory();
@@ -660,9 +474,6 @@ function loadBackgroundImage(variant, settings) {
     const path = getBackgroundImagePath(variant);
     const opacity = backgroundDimmingOpacity(settings);
 
-    // No dimming: serve the imported image untouched — no derived file,
-    // no compositing, and the widget region matches the real wallpaper
-    // around it exactly.
     if (opacity === 0) {
       if (!fm.fileExists(path)) return null;
       ensureFileDownloaded(fm, path);
@@ -687,11 +498,6 @@ function loadBackgroundImage(variant, settings) {
   }
 }
 
-// Imports the PNG exported by the blur utility, from wherever the user
-// saved it — Photos.save() and DocumentPicker.exportImage() are the two
-// export paths that script offers, so both need a corresponding import
-// path here. Copies it into this script's own storage so it survives even
-// if the original file/photo is later moved or deleted.
 async function pickBackgroundImage(source, variant) {
   try {
     const image = source === "photos"
@@ -718,64 +524,102 @@ function clearBackgroundImage(variant) {
 // MARK: - Weather
 
 const WEATHER_CACHE_KEY = "weather";
-// Deliberately short: inside a widget's time budget a request that hasn't
-// answered in a few seconds is worth abandoning, since the alternative is
-// the whole render being killed. Cached data covers the gap.
 const WEATHER_REQUEST_TIMEOUT_SECONDS = 5;
-// Geocoding stacks worse than anything else here (up to three rungs per
-// address, times three places), so it gets the tightest leash.
 const NOMINATIM_REQUEST_TIMEOUT_SECONDS = 4;
-const VALID_WEATHER_UNITS = ["imperial", "metric", "standard"];
+const VALID_WEATHER_UNITS = ["imperial", "metric"];
 
 function hasApiKey(settings) {
   const key = settings.weather.apiKey?.trim();
-  return Boolean(key) && key !== DEFAULT_SETTINGS.weather.apiKey;
+  return Boolean(key) && key !== "YOUR_OPENWEATHERMAP_API_KEY"; // the placeholder older versions saved
 }
 
 async function fetchWeather(settings) {
-  // A fresh Shortcuts-sourced reading (see MARK: - Shortcuts Bridge) wins
-  // over OpenWeatherMap entirely while it's fresh — checked first, ahead
-  // of even the OpenWeatherMap cache, so turning the bridge on actually
-  // takes effect immediately rather than waiting for the old cache to expire.
   const shortcutWeather = readShortcutWeather(settings);
   if (shortcutWeather) return shortcutWeather;
 
+  const weather = await fetchCurrentWeather(settings);
+  if (!hasApiKey(settings) || !openMeteoCanVeto(weather)) return weather;
+  const [forecast] = await fetchWeatherExtras(settings, weather.coord);
+  return checkAgainstOpenMeteo(weather, forecast?.current);
+}
+
+// OpenWeatherMap sometimes reports weather that isn't happening.
+function openMeteoCanVeto(weather) {
+  const id = weather?.weather?.[0]?.id;
+  return (id >= 200 && id < 700) || [701, 721, 741].includes(id);
+}
+
+function checkAgainstOpenMeteo(weather, current, now = Date.now()) {
+  if (!openMeteoCanVeto(weather) || !current || !(current.code <= 3) || !Number.isFinite(current.clouds)) return weather;
+  if (now - current.time > 3600000) return weather; // an old copy from a failed refresh
+  const condition = weather.weather[0];
+  if (condition.id >= 700 && weather.visibility < 1000) return weather; // thick enough to measure
+  return { ...weather, weather: [skyFromClouds(current.clouds, condition.icon?.endsWith("n"))] };
+}
+
+async function fetchCurrentWeather(settings) {
   const cached = getCacheEntry(WEATHER_CACHE_KEY, settings.weather.cacheLimitMinutes);
   if (cached && !cached.stale) {
     console.log(`Weather: using cache (${cached.ageMinutes.toFixed(1)}m old)`);
     return cached.data;
   }
 
-  if (!hasApiKey(settings)) {
-    console.warn("Weather: no OpenWeatherMap API key configured; skipping request.");
-    return cached ? cached.data : null;
-  }
-
   try {
-    const data = await requestWeather(settings);
+    const data = await (hasApiKey(settings) ? requestWeather(settings) : requestOpenMeteoWeather(settings));
+    data.fetchedAt = Date.now();
     setCacheEntry(WEATHER_CACHE_KEY, data);
     return data;
   } catch (e) {
-    console.warn(`Couldn't reach OpenWeatherMap (${e.message}); using cached data if we have it.`);
+    console.warn(`Couldn't get the weather (${e.message}); using cached data if we have it.`);
     return cached ? cached.data : null;
   }
+}
+
+const WMO_CONDITIONS = [   // [highest WMO code, OpenWeatherMap id, main, description, icon]
+  [0, 800, "Clear", "clear sky", "01"], [1, 801, "Clouds", "few clouds", "02"], [2, 802, "Clouds", "scattered clouds", "03"],
+  [3, 804, "Clouds", "overcast clouds", "04"], [48, 741, "Fog", "fog", "50"], [57, 301, "Drizzle", "drizzle", "09"],
+  [61, 500, "Rain", "light rain", "10"], [63, 501, "Rain", "moderate rain", "10"], [65, 502, "Rain", "heavy rain", "10"],
+  [67, 511, "Rain", "freezing rain", "13"], [71, 600, "Snow", "light snow", "13"], [73, 601, "Snow", "snow", "13"],
+  [77, 602, "Snow", "heavy snow", "13"], [82, 521, "Rain", "rain showers", "09"], [86, 621, "Snow", "snow showers", "13"],
+  [99, 211, "Thunderstorm", "thunderstorm", "11"],
+];
+
+function openMeteoToWeather(json, coord) {
+  const now = json?.current;
+  if (!Number.isFinite(now?.temperature_2m)) throw new Error(json?.reason ?? "unexpected response shape");
+  const [, id, main, description, icon] = WMO_CONDITIONS.find(([max]) => now.weather_code <= max) ?? WMO_CONDITIONS[3];
+  return {
+    coord,
+    main: { temp: now.temperature_2m, feels_like: now.apparent_temperature, humidity: now.relative_humidity_2m },
+    wind: { speed: now.wind_speed_10m },
+    clouds: { all: now.cloud_cover },
+    sys: { sunrise: json.daily?.sunrise?.[0], sunset: json.daily?.sunset?.[0] },
+    weather: [{ id, main, description, icon: icon + (now.is_day ? "d" : "n") }],
+  };
+}
+
+async function requestOpenMeteoWeather(settings) {
+  const location = await getLocation("weather");
+  if (!location) throw new Error("no location available");
+  const coord = { lat: Number(location.latitude), lon: Number(location.longitude) };
+  const imperial = settings.weather.units === "imperial";
+  const request = new Request(`https://api.open-meteo.com/v1/forecast?latitude=${coord.lat}&longitude=${coord.lon}` +
+    "&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,weather_code,cloud_cover,wind_speed_10m" +
+    "&daily=sunrise,sunset&forecast_days=1&timezone=auto&timeformat=unixtime" +
+    `&temperature_unit=${imperial ? "fahrenheit" : "celsius"}&wind_speed_unit=${imperial ? "mph" : "ms"}`);
+  request.timeoutInterval = WEATHER_REQUEST_TIMEOUT_SECONDS;
+  return openMeteoToWeather(await request.loadJSON(), coord);
 }
 
 async function requestWeather(settings) {
   const { apiKey, units, cityId } = settings.weather;
 
-  // cityId and apiKey are user-typed (and cityId is even settable through
-  // the hand-written per-widget parameter), so they're encoded rather than
-  // interpolated raw — a stray "&" or space would otherwise silently
-  // corrupt the query string. Coordinates get Number() for the same
-  // reason URL-building code everywhere else in this file coerces them:
-  // guaranteeing a number is what ends up in the URL, whatever shape the
-  // source object took.
   let query;
   if (cityId) {
     query = `id=${encodeURIComponent(cityId)}`;
   } else {
-    const location = await Location.current();
+    const location = await getLocation("weather");
+    if (!location) throw new Error("no location available");
     query = `lat=${Number(location.latitude)}&lon=${Number(location.longitude)}`;
   }
 
@@ -787,33 +631,50 @@ async function requestWeather(settings) {
   if (json.cod && Number(json.cod) !== 200) {
     throw new Error(`OpenWeatherMap error ${json.cod}: ${json.message}`);
   }
+  return clearUpHaze(json);
+}
+
+const CLOUD_BANDS = [
+  [10, 800, "Clear", "clear sky", "01"],
+  [25, 801, "Clouds", "few clouds", "02"],
+  [50, 802, "Clouds", "scattered clouds", "03"],
+  [84, 803, "Clouds", "broken clouds", "04"],
+  [100, 804, "Clouds", "overcast clouds", "04"],
+];
+function clearUpHaze(json) {
+  const condition = json?.weather?.[0];
+  const clouds = json?.clouds?.all;
+  if (![701, 721].includes(condition?.id) || !(json.visibility > 5000) || !Number.isFinite(clouds)) return json;
+  json.weather[0] = skyFromClouds(clouds, condition.icon?.endsWith("n"));
   return json;
+}
+
+function skyFromClouds(clouds, isNight) {
+  const [, id, main, description, icon] = CLOUD_BANDS.find(([max]) => clouds <= max) ?? CLOUD_BANDS[4];
+  return { id, main, description, icon: icon + (isNight ? "n" : "d") };
 }
 
 // MARK: - Forecast (Open-Meteo)
 
-// Daily forecast + 15-minute precipitation from Open-Meteo — free and
-// keyless, which is what lets the rain nowcast, morning high, temp-swing
-// heads-up, and UV alerts exist without OpenWeatherMap's paid One Call
-// tier. Reuses the coordinates already returned by the current-weather
-// fetch rather than geocoding again. One request serves all four features.
 const FORECAST_CACHE_KEY = "openMeteoForecast";
 const FORECAST_CACHE_MINUTES = 30;
 
 async function fetchForecast(settings, weather) {
   if (!settings.weather.forecastEnabled) return null;
 
-  const coord = weather?.coord;
-  if (!coord) return null;
-
   const cached = getCacheEntry(FORECAST_CACHE_KEY, FORECAST_CACHE_MINUTES);
   if (cached && !cached.stale) return cached.data;
+
+  const coord = weather?.coord;
+  if (!coord) return cached ? cached.data : null;
 
   try {
     const temperatureUnit = settings.weather.units === "imperial" ? "fahrenheit" : "celsius";
     const url =
       `https://api.open-meteo.com/v1/forecast?latitude=${Number(coord.lat)}&longitude=${Number(coord.lon)}` +
+      `&current=weather_code,cloud_cover` +
       `&daily=temperature_2m_max,temperature_2m_min,uv_index_max&minutely_15=precipitation` +
+      `&hourly=precipitation_probability,uv_index,temperature_2m` +
       `&forecast_days=2&timezone=auto&temperature_unit=${temperatureUnit}`;
     const request = new Request(url);
     request.timeoutInterval = WEATHER_REQUEST_TIMEOUT_SECONDS;
@@ -823,22 +684,43 @@ async function fetchForecast(settings, weather) {
       throw new Error(json?.reason ?? "unexpected response shape");
     }
 
-    // The minutely_15 series covers two full days; only the next few hours
-    // matter for the nowcast, and trimming before caching keeps the shared
-    // cache file small. Times arrive as ISO strings without a zone suffix,
-    // which JS parses as *local* time — correct here, since timezone=auto
-    // makes Open-Meteo report in the coordinates' own timezone.
     const now = Date.now();
     const minutely15 = (json.minutely_15?.time ?? [])
       .map((time, i) => ({ time: new Date(time).getTime(), precipitation: json.minutely_15.precipitation[i] }))
       .filter((entry) => entry.time >= now - 15 * 60000 && entry.time <= now + 3 * 3600000);
+
+    // Hourly rain chance for the rest of today only.
+    const endOfToday = new Date(new Date().setHours(23, 59, 59, 999)).getTime();
+    const hourlyRainChance = (json.hourly?.time ?? [])
+      .map((time, i) => ({ time: new Date(time).getTime(), chance: json.hourly.precipitation_probability?.[i] }))
+      .filter((entry) => Number.isFinite(entry.chance) && entry.time >= now && entry.time <= endOfToday);
+
+    const hourlyUv = (json.hourly?.time ?? [])
+      .map((time, i) => ({ time: new Date(time).getTime(), uv: json.hourly.uv_index?.[i] }))
+      .filter((entry) => Number.isFinite(entry.uv) && entry.time >= now - 3600000 && entry.time <= endOfToday);
+
+    const hourlyTemp = (json.hourly?.time ?? [])
+      .map((time, i) => ({ time: new Date(time).getTime(), temp: json.hourly.temperature_2m?.[i] }))
+      .filter((entry) => Number.isFinite(entry.temp) && entry.time >= now - 3600000 && entry.time <= endOfToday);
+
+    const nextHours = (json.hourly?.time ?? [])
+      .map((time, i) => ({ time: new Date(time).getTime(), temp: json.hourly.temperature_2m?.[i], rain: json.hourly.precipitation_probability?.[i] }))
+      .filter((entry) => Number.isFinite(entry.temp) && entry.time > now - 1800000 && entry.time <= now + 8 * 3600000)
+      .slice(0, 8);
 
     const data = {
       todayHigh: json.daily.temperature_2m_max[0],
       todayLow: json.daily.temperature_2m_min[0],
       tomorrowHigh: json.daily.temperature_2m_max[1],
       uvMaxToday: json.daily.uv_index_max?.[0] ?? null,
+      current: json.current
+        ? { time: new Date(json.current.time).getTime(), code: json.current.weather_code, clouds: json.current.cloud_cover }
+        : null,
       minutely15,
+      hourlyRainChance,
+      hourlyUv,
+      hourlyTemp,
+      nextHours,
     };
     setCacheEntry(FORECAST_CACHE_KEY, data);
     return data;
@@ -849,19 +731,17 @@ async function fetchForecast(settings, weather) {
 }
 
 // US AQI from Open-Meteo's separate (also free, keyless) air-quality API.
-// Only fetched while the AQI alert is enabled, and cached long — air
-// quality moves on the scale of hours.
 const AQI_CACHE_KEY = "airQuality";
 const AQI_CACHE_MINUTES = 60;
 
 async function fetchAirQuality(settings, weather) {
   if (!settings.behavior.aqiAlertEnabled) return null;
 
-  const coord = weather?.coord;
-  if (!coord) return null;
-
   const cached = getCacheEntry(AQI_CACHE_KEY, AQI_CACHE_MINUTES);
   if (cached && !cached.stale) return cached.data;
+
+  const coord = weather?.coord;
+  if (!coord) return cached ? cached.data : null;
 
   try {
     const url = `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${Number(coord.lat)}&longitude=${Number(coord.lon)}&current=us_aqi`;
@@ -880,10 +760,6 @@ async function fetchAirQuality(settings, weather) {
   }
 }
 
-// Both the sunrise/sunset and the moment-of-sunset wind-down toggle read
-// straight off the plain weather fetch above, which already returns the
-// full OpenWeatherMap payload (including `sys.sunrise`/`sys.sunset`) rather
-// than a trimmed-down shape — so this needs no fetch of its own.
 function getSunTimes(weather) {
   if (!weather?.sys?.sunrise || !weather?.sys?.sunset) return null;
   return {
@@ -896,9 +772,6 @@ function formatClockTime(date, settings) {
   return new Intl.DateTimeFormat(settings.user.locale, { hour: "numeric", minute: "2-digit" }).format(date);
 }
 
-// A short "Until 9:00 PM" from the alert's own `expires` field — the real
-// NWS `headline` is a full run-on sentence that's guaranteed to truncate
-// under a one-line pill/row, and isn't actually as useful at a glance.
 function formatAlertUntil(alert, settings) {
   const expires = alert?.expires ? new Date(alert.expires) : null;
   if (!expires || Number.isNaN(expires.getTime())) return "Check the Weather app for details";
@@ -907,22 +780,18 @@ function formatAlertUntil(alert, settings) {
 
 // MARK: - Severe Weather Alerts
 
-// Real active alerts from the National Weather Service — free and keyless,
-// unlike OpenWeatherMap's own `alerts` field, which needs the same paid
-// One Call subscription as the rain nowcast. US locations only. Reuses the
-// coordinates already returned by the plain weather fetch rather than
-// geocoding or requesting location again.
 const NWS_ALERTS_CACHE_KEY = "nwsAlerts";
 const NWS_ALERTS_CACHE_MINUTES = 15;
-const NWS_USER_AGENT = "LiveContext-Scriptable/1.0 (personal iOS widget script, no public contact)";
+const NWS_USER_AGENT = "LiveContext-Scriptable/2.0";
 
 async function fetchSevereWeatherAlerts(settings, weather) {
   if (!settings.weather.severeAlertsEnabled) return null;
-  const coord = weather?.coord;
-  if (!coord) return null;
 
   const cached = getCacheEntry(NWS_ALERTS_CACHE_KEY, NWS_ALERTS_CACHE_MINUTES);
   if (cached && !cached.stale) return cached.data;
+
+  const coord = weather?.coord;
+  if (!coord) return cached ? cached.data : null;
 
   try {
     const url = `https://api.weather.gov/alerts/active?point=${Number(coord.lat)},${Number(coord.lon)}`;
@@ -942,88 +811,88 @@ async function fetchSevereWeatherAlerts(settings, weather) {
   }
 }
 
-// Tracks when each alert (by its NWS-issued id) was first seen, so
-// buildWidgetModel can tell "just started, worth taking over the widget"
-// apart from "still active, but we've already shown it prominently" — a
-// multi-hour Watch shouldn't dominate the whole widget for its entire
-// duration. Pruned on every write so this can't grow unbounded across many
-// issuances over time; a day is generous since NWS alerts don't run longer.
 const SEVERE_ALERT_SEEN_KEY = "severeAlertFirstSeen";
-const SEVERE_ALERT_SEEN_PRUNE_MS = 24 * 3600000;
+const SEVERE_ALERT_SEEN_PRUNE_MS = 7 * 24 * 3600000;
 
-function trackAlertFirstSeen(alertId) {
+function severeAlertIdentity(alert) {
+  return String(alert?.event ?? "Weather Alert");
+}
+
+function trackAlertFirstSeen(alert, activeAlerts) {
+  const key = severeAlertIdentity(alert);
   const cached = getCacheEntry(SEVERE_ALERT_SEEN_KEY, null); // null maxAge = never stale
   const seenMap = cached?.data ?? {};
   const now = Date.now();
 
+  const active = new Set((activeAlerts ?? []).map(severeAlertIdentity));
+  let changed = false;
   for (const [id, seenAt] of Object.entries(seenMap)) {
-    if (now - seenAt > SEVERE_ALERT_SEEN_PRUNE_MS) delete seenMap[id];
+    if (!active.has(id) || now - seenAt > SEVERE_ALERT_SEEN_PRUNE_MS) {
+      delete seenMap[id];
+      changed = true;
+    }
   }
-  if (!seenMap[alertId]) {
-    seenMap[alertId] = now;
-    setCacheEntry(SEVERE_ALERT_SEEN_KEY, seenMap);
+  if (!seenMap[key]) {
+    seenMap[key] = now;
+    changed = true;
   }
-  return seenMap[alertId];
+  if (changed) setCacheEntry(SEVERE_ALERT_SEEN_KEY, seenMap);
+  return seenMap[key];
 }
 
 // MARK: - Holidays
 
-// A small, US-centric fixed/floating holiday table — enough to catch the
-// major "at a glance"-worthy days without an external calendar or API.
-// Deliberately skips movable feasts like Easter, whose date needs a much
-// fussier calculation for a feature this minor.
-const FIXED_HOLIDAYS = {
-  "1-1": "New Year's Day",
-  "2-14": "Valentine's Day",
-  "3-17": "St. Patrick's Day",
-  "7-4": "Independence Day",
-  "10-31": "Halloween",
-  "11-11": "Veterans Day",
-  "12-25": "Christmas Day",
-  "12-31": "New Year's Eve",
-};
+// US holidays, worked out from the date (no calendar needed).
+const nth = (y, month, weekday, n) => new Date(y, month, 1 + ((weekday - new Date(y, month, 1).getDay() + 7) % 7) + (n - 1) * 7);
+const lastOf = (y, month, weekday) => { const d = new Date(y, month + 1, 0); return new Date(y, month, d.getDate() - ((d.getDay() - weekday + 7) % 7)); };
+function easter(y) {   // Gregorian Easter
+  const f = Math.floor, a = y % 19, b = f(y / 100), c = y % 100, d = f(b / 4), g = f((8 * b + 13) / 25);
+  const h = (19 * a + b - d - g + 15) % 30, i = f(c / 4), l = (32 + 2 * (b % 4) + 2 * i - h - (c % 4)) % 7;
+  const m = f((a + 11 * h + 19 * l) / 433), month = f((h + l - 7 * m + 90) / 25);
+  return new Date(y, month - 1, (h + l - 7 * m + 33 * month + 19) % 32);
+}
+const HOLIDAYS = [
+  { name: "New Year's Day", on: (y) => new Date(y, 0, 1), symbol: "fireworks", emoji: "🎉", tint: "#ffd60a", hello: "Happy New Year" },
+  { name: "Martin Luther King Jr. Day", on: (y) => nth(y, 0, 1, 3), symbol: "bird.fill", emoji: "🕊️", tint: "#ffffff", hello: "MLK Day" },
+  { name: "Valentine's Day", on: (y) => new Date(y, 1, 14), symbol: "heart.fill", emoji: "❤️", tint: "#ff375f", hello: "Valentine's" },
+  { name: "Presidents' Day", on: (y) => nth(y, 1, 1, 3), symbol: "flag.fill", emoji: "🇺🇸", tint: "#409cff", hello: "Presidents Day" },
+  { name: "St. Patrick's Day", on: (y) => new Date(y, 2, 17), symbol: "leaf.fill", emoji: "☘️", tint: "#30d158", hello: "St. Patrick's" },
+  { name: "Easter", on: easter, symbol: "hare.fill", emoji: "🐣", tint: "#ff8fab", hello: "Happy Easter" },
+  { name: "Mother's Day", on: (y) => nth(y, 4, 0, 2), symbol: "camera.macro", emoji: "💐", tint: "#ff8fab", hello: "Mother's Day" },
+  { name: "Memorial Day", on: (y) => lastOf(y, 4, 1), symbol: "flag.fill", emoji: "🇺🇸", tint: "#409cff", hello: "Memorial Day" },
+  { name: "Father's Day", on: (y) => nth(y, 5, 0, 3), symbol: "mustache.fill", emoji: "👔", tint: "#ffb020", hello: "Father's Day" },
+  { name: "Independence Day", on: (y) => new Date(y, 6, 4), symbol: "fireworks", emoji: "🇺🇸", tint: "#ff453a", hello: "Happy Fourth" },
+  { name: "Labor Day", on: (y) => nth(y, 8, 1, 1), symbol: "hammer.fill", emoji: "🛠️", tint: "#ffd60a", hello: "Labor Day" },
+  { name: "Halloween", on: (y) => new Date(y, 9, 31), symbol: "theatermasks.fill", emoji: "🎃", tint: "#ff9f0a", hello: "Happy Halloween" },
+  { name: "Veterans Day", on: (y) => new Date(y, 10, 11), symbol: "medal.fill", emoji: "🎖️", tint: "#409cff", hello: "Veterans Day" },
+  { name: "Thanksgiving", on: (y) => nth(y, 10, 4, 4), symbol: "leaf.fill", emoji: "🦃", tint: "#ff9f0a", hello: "Thanksgiving" },
+  { name: "Christmas Eve", on: (y) => new Date(y, 11, 24), symbol: "gift.fill", emoji: "🎄", tint: "#30d158", hello: "Christmas Eve" },
+  { name: "Christmas Day", on: (y) => new Date(y, 11, 25), symbol: "gift.fill", emoji: "🎄", tint: "#30d158", hello: "Merry Christmas" },
+  { name: "New Year's Eve", on: (y) => new Date(y, 11, 31), symbol: "fireworks", emoji: "🥂", tint: "#ffd60a", hello: "New Year's Eve" },
+];
+const holidayOn = (date) => HOLIDAYS.find((h) => h.on(date.getFullYear()).toDateString() === date.toDateString()) ?? null;
+const holidayWords = (name) => HOLIDAYS.find((h) => h.name === name)?.hello ?? name;
 
-function nthWeekdayOfMonth(year, month, weekday, n) {
-  const first = new Date(year, month, 1);
-  const offset = (weekday - first.getDay() + 7) % 7;
-  return new Date(year, month, 1 + offset + (n - 1) * 7);
+function holidayLook(name) {
+  const h = HOLIDAYS.find((x) => x.name === name);
+  return { glyph: h && SFSymbol.named(h.symbol) ? h.symbol : "sparkles", emoji: h?.emoji ?? "🎉", tint: h?.tint ?? "#ff6482" };
 }
 
-function lastWeekdayOfMonth(year, month, weekday) {
-  const lastDay = new Date(year, month + 1, 0);
-  const offset = (lastDay.getDay() - weekday + 7) % 7;
-  return new Date(year, month, lastDay.getDate() - offset);
+function holidayIcon(settings, name) {
+  const look = holidayLook(name);
+  return settings.behavior.iconStyle === "emoji" ? { emoji: look.emoji } : { glyph: look.glyph };
 }
 
 function todaysHoliday(settings, date = new Date()) {
-  if (!settings.behavior.holidayAlertEnabled) return null;
-
-  const key = `${date.getMonth() + 1}-${date.getDate()}`;
-  if (FIXED_HOLIDAYS[key]) return FIXED_HOLIDAYS[key];
-
-  const year = date.getFullYear();
-  const isToday = (d) => d.getMonth() === date.getMonth() && d.getDate() === date.getDate();
-  if (isToday(lastWeekdayOfMonth(year, 4, 1))) return "Memorial Day"; // last Monday of May
-  if (isToday(nthWeekdayOfMonth(year, 8, 1, 1))) return "Labor Day"; // 1st Monday of September
-  if (isToday(nthWeekdayOfMonth(year, 10, 4, 4))) return "Thanksgiving"; // 4th Thursday of November
-  return null;
+  return settings.behavior.holidayAlertEnabled ? holidayOn(date)?.name ?? null : null;
 }
 
 // MARK: - Stocks
 
-// After-close market recap. Quotes come from Yahoo Finance's chart
-// endpoint — unofficial but keyless (every no-signup stock source is
-// unofficial; the official ones all require an API-key account), so it's
-// cached hard and every failure degrades to "no recap shown" rather than
-// an error state.
+// After-close market recap.
 const STOCKS_CACHE_KEY = "stockQuotes";
 const MAX_STOCK_TICKERS = 4;
 
-// Minutes since the most recent 4:00 PM ET market close, or null if the
-// market hasn't closed yet today / it's a weekend. Computed in the
-// exchange's own timezone via Intl, so it's correct wherever the user is.
-// US market holidays aren't special-cased — on those days the recap just
-// shows the prior session's closing prices.
 function minutesSinceMarketClose(now = new Date()) {
   try {
     const parts = new Intl.DateTimeFormat("en-US", {
@@ -1054,12 +923,6 @@ function isStockRecapWindow(settings) {
   return since;
 }
 
-// Fetches closing quotes for the configured tickers, or null if the recap
-// window isn't active (which also means zero network cost for the rest of
-// the day). Quotes are cached for the whole display window — they're
-// closing prices, so they don't change — keyed to the ticker list so
-// editing tickers refetches. Each ticker fails independently: one bad
-// symbol doesn't take down the rest.
 async function fetchStockQuotesForRecap(settings) {
   if (isStockRecapWindow(settings) == null) return null;
   const tickers = settings.stocks.tickers.slice(0, MAX_STOCK_TICKERS);
@@ -1094,20 +957,16 @@ async function fetchStockQuotesForRecap(settings) {
   return quotes;
 }
 
-// "AAPL 234.56 ▲1.2%" — plain text arrows, no color, since a row's text
-// is a single color and red/green tinting per-word isn't available here.
 function formatStockQuote(quote) {
   const price = quote.price.toFixed(2);
   if (!Number.isFinite(quote.previousClose) || quote.previousClose <= 0) {
     return `${quote.symbol} ${price}`;
   }
   const changePct = ((quote.price - quote.previousClose) / quote.previousClose) * 100;
-  const arrow = changePct > 0.005 ? "▲" : changePct < -0.005 ? "▼" : "–";
+  const arrow = changePct > 0.005 ? "▲" : changePct < -0.005 ? "▼" : "=";
   return `${quote.symbol} ${price} ${arrow}${Math.abs(changePct).toFixed(1)}%`;
 }
 
-// Same up/flat/down threshold formatStockQuote's arrow uses, exposed
-// separately so the stock pill's fill color can match its own arrow.
 function stockPillColor(quote) {
   if (!Number.isFinite(quote.previousClose) || quote.previousClose <= 0) return PILL_COLORS.stockFlat;
   const changePct = ((quote.price - quote.previousClose) / quote.previousClose) * 100;
@@ -1118,26 +977,12 @@ function stockPillColor(quote) {
 
 // MARK: - Calendar
 
-// The full calendar list, fetched from EventKit once per run and shared —
-// event fetching and the birthdays check both need it, and they run
-// concurrently in the same Promise.all, so this memoizes the *promise*
-// (not the result): the second caller awaits the first caller's in-flight
-// request instead of kicking off a duplicate EventKit round-trip. The
-// calendar list can't change mid-run, so per-run staleness isn't a concern.
 let eventCalendarsPromise = null;
 function getEventCalendars() {
   if (!eventCalendarsPromise) eventCalendarsPromise = Calendar.forEvents();
   return eventCalendarsPromise;
 }
 
-// Resolves stored calendar identifiers into Calendar objects for
-// CalendarEvent.between()'s optional filter. Returns null (meaning "all
-// calendars") if none are configured, or if every previously-selected
-// calendar was deleted/re-synced since and no longer resolves.
-//
-// Scriptable's Calendar class has no by-identifier lookup (there is no
-// `Calendar.forIdentifier()`), so this fetches the full list via
-// Calendar.forEvents() and filters it in JS by identifier.
 async function resolveSelectedCalendars(calendarIds) {
   if (!calendarIds || calendarIds.length === 0) return null;
 
@@ -1147,11 +992,6 @@ async function resolveSelectedCalendars(calendarIds) {
   return resolved.length > 0 ? resolved : null;
 }
 
-// Fetches over the wider of the two lookahead windows (normal vs.
-// high-value) in a single calendar read; buildWidgetModel splits the
-// result back apart by window and keyword match. The wide window only
-// applies while high-value alerts are actually on — with them off, its
-// extra days of events would be fetched and then never looked at.
 async function fetchUpcomingEvents(settings) {
   const now = new Date();
   const widestLookaheadHours = settings.behavior.highValueEventAlertEnabled
@@ -1173,13 +1013,52 @@ async function fetchUpcomingEvents(settings) {
   }
 }
 
+// Everything still ahead of you today, regardless of the event lookahead.
+async function fetchTodaySchedule(settings) {
+  try {
+    const now = new Date();
+    const endOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 0);
+    const calendars = await resolveSelectedCalendars(settings.behavior.calendarIds);
+    const events = calendars
+      ? await CalendarEvent.between(now, endOfDay, calendars)
+      : await CalendarEvent.between(now, endOfDay);
+    return events
+      .filter((event) => !event.isAllDay && event.startDate.getTime() > now.getTime())
+      .sort((a, b) => a.startDate - b.startDate);
+  } catch (e) {
+    console.warn(`Couldn't read today's schedule (${e.message}); the day badge will show the date alone.`);
+    return [];
+  }
+}
+
+// MARK: - Conflicts
+
+const CONFLICT_MAX_EVENT_MINUTES = 180;
+const CONFLICT_MIN_OVERLAP_MINUTES = 5;
+
+function findScheduleConflict(events) {
+  const appointments = (events ?? [])
+    .filter((event) => !event.isAllDay && event.startDate && event.endDate)
+    .filter((event) => (event.endDate - event.startDate) / 60000 <= CONFLICT_MAX_EVENT_MINUTES)
+    .sort((a, b) => a.startDate - b.startDate);
+
+  for (let i = 0; i < appointments.length; i++) {
+    const first = appointments[i];
+    for (let j = i + 1; j < appointments.length; j++) {
+      const second = appointments[j];
+      // Sorted by start, so nothing further along can reach back into `first`.
+      if (second.startDate >= first.endDate) break;
+      // The same event listed on two calendars (a shared one and your own) isn't a clash with itself.
+      if (first.title === second.title && first.startDate.getTime() === second.startDate.getTime()) continue;
+      const overlapMinutes = (Math.min(first.endDate, second.endDate) - second.startDate) / 60000;
+      if (overlapMinutes >= CONFLICT_MIN_OVERLAP_MINUTES) return { first, second, at: second.startDate };
+    }
+  }
+  return null;
+}
+
 // MARK: - Birthdays
 
-// iOS auto-generates a read-only "Birthdays" calendar from Contacts, which
-// Calendar.forEvents() already sees — no separate Contacts permission
-// needed. Its events are all-day, so fetchUpcomingEvents above (which
-// filters out all-day events) never touches them; this is the one place
-// that deliberately looks at that calendar.
 async function fetchTodaysBirthdays(settings) {
   if (!settings.behavior.contactBirthdaysEnabled) return [];
 
@@ -1193,7 +1072,8 @@ async function fetchTodaysBirthdays(settings) {
     const endOfDay = new Date(startOfDay.getTime() + 24 * 3600000);
 
     const events = await CalendarEvent.between(startOfDay, endOfDay, birthdayCalendars);
-    return events.map((event) => event.title);
+    const wished = birthdaysDoneToday();
+    return events.map((event) => event.title).filter((title) => !wished.includes(title));
   } catch (e) {
     console.warn(`Couldn't read birthdays (${e.message}); skipping.`);
     return [];
@@ -1202,29 +1082,38 @@ async function fetchTodaysBirthdays(settings) {
 
 // MARK: - Reminders
 
-// How far back "overdue" reaches. A bounded window rather than
-// epoch-to-now, so a years-old abandoned reminder list can't make this
-// query scan (or surface) ancient junk.
-const REMINDER_OVERDUE_LOOKBACK_DAYS = 60;
-
-// One incompleteDueBetween() call covers both overdue and due-today, and
-// only ever returns incomplete reminders — completed ones are excluded by
-// the API itself, not by a filter here.
+// A reminder is relevant around its due time, not for the whole calendar day it lands on.
 async function fetchDueReminders(settings) {
   if (!settings.behavior.reminderAlertEnabled) return [];
 
   try {
-    const now = new Date();
-    const lookbackStart = new Date(now.getTime() - REMINDER_OVERDUE_LOOKBACK_DAYS * 24 * 3600000);
-    const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 0);
-    const reminders = await Reminder.incompleteDueBetween(lookbackStart, endOfToday);
-    // Most-overdue first, so the single title the widget shows is the one
-    // that's been waiting longest.
-    return reminders.sort((a, b) => a.dueDate - b.dueDate);
+    const now = Date.now();
+    const queryStart = new Date(now - settings.behavior.reminderOverdueHours * 3600000 - 24 * 3600000);
+    const queryEnd = new Date(now + settings.behavior.reminderLeadHours * 3600000);
+    const reminders = await Reminder.incompleteDueBetween(queryStart, queryEnd);
+    return reminders
+      .filter((reminder) => isReminderRelevantNow(reminder, settings, now))
+      .sort((a, b) => a.dueDate - b.dueDate);
   } catch (e) {
     console.warn(`Couldn't read reminders (${e.message}); skipping.`);
     return [];
   }
+}
+
+function isReminderRelevantNow(reminder, settings, now) {
+  const due = reminder.dueDate?.getTime();
+  if (!Number.isFinite(due)) return false;
+
+  const overdueMs = settings.behavior.reminderOverdueHours * 3600000;
+
+  if (reminder.dueDateIncludesTime === false) {
+    const day = new Date(due);
+    const dayStart = new Date(day.getFullYear(), day.getMonth(), day.getDate(), MORNING_START_HOUR, 0, 0, 0).getTime();
+    const dayEnd = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1, 0, 0, 0, 0).getTime();
+    return now >= dayStart && now <= dayEnd + overdueMs;
+  }
+
+  return now >= due - settings.behavior.reminderLeadHours * 3600000 && now <= due + overdueMs;
 }
 
 // MARK: - Geofencing
@@ -1243,41 +1132,13 @@ function haversineDistanceMeters(lat1, lon1, lat2, lon2) {
   return EARTH_RADIUS_METERS * c;
 }
 
-// Street addresses are geocoded on demand rather than stored as lat/lon,
-// since that's a much friendlier settings field. Geocoding needs the
-// network, so results are cached indefinitely per address string — a home
-// address's coordinates don't change, and re-geocoding on every render
-// would be wasteful. Cache is keyed by the address text itself, so editing
-// an address naturally invalidates the old entry rather than requiring
-// explicit invalidation.
-//
-// Uses Nominatim (OpenStreetMap) over HTTP — Scriptable has no forward-
-// geocoding API of its own (Location only offers current(), the accuracy
-// setters, and reverseGeocode(), which goes the opposite direction).
-// Key is versioned: v2 abandons entries written while an unvalidated
-// retry rung could cache a same-named street from the wrong zip.
 const GEOCODE_CACHE_KEY = "geocodedAddressesV2";
-// Addresses that came back empty, so they stop costing a full request
-// ladder every render. Cleared wholesale on this cadence rather than per
-// entry — a single timestamp is enough for "try the failures again".
 const GEOCODE_FAILURE_CACHE_KEY = "geocodeFailures";
 const GEOCODE_FAILURE_RETRY_MINUTES = 720;
 
-// Nominatim's usage policy (https://operations.osmfoundation.org/policies/nominatim/)
-// requires a descriptive User-Agent and forbids hammering it with repeat
-// queries — every caller here caches indefinitely per input string, since
-// a given address/location's coordinates don't change. Shared by
-// geocodeAddress (Home/Work/Gym) and geocodeEventLocation (calendar event
-// locations) below — same API, same shape, different cache namespace.
-const NOMINATIM_USER_AGENT = "LiveContext-Scriptable/1.0 (personal iOS widget script, no public contact)";
+const NOMINATIM_USER_AGENT = "LiveContext-Scriptable/2.0";
 
-// One request to Nominatim's /search, with either a freeform `q` or a set
-// of structured fields (street/city/state/postalcode/country) — the two
-// are mutually exclusive per Nominatim's API, never combined in one call.
 async function requestNominatimCoords(params) {
-  // addressdetails brings back the matched result's own postcode, which
-  // the zip-validated retry rung in geocodeViaNominatim needs to reject
-  // same-named streets from elsewhere in the metro.
   const query = Object.entries({ ...params, format: "json", limit: "1", addressdetails: "1" })
     .map(([key, value]) => `${key}=${encodeURIComponent(value)}`)
     .join("&");
@@ -1296,12 +1157,6 @@ async function requestNominatimCoords(params) {
   };
 }
 
-// Best-effort split of a typical US "street, city, state zip" address into
-// Nominatim's structured fields. Returns null for anything that doesn't
-// look like this exact shape — an event location is often a business name
-// or informal text ("Mom's House"), not a formatted mailing address, and
-// those should just fall straight through to the freeform search below
-// rather than being forced through this parser.
 function parseUSAddressParts(text) {
   const parts = text.split(",").map((p) => p.trim()).filter(Boolean);
   if (parts.length < 2) return null;
@@ -1316,52 +1171,60 @@ function parseUSAddressParts(text) {
   return { street, city, state: stateZipMatch[1], postalcode: stateZipMatch[2], country: "US" };
 }
 
-// Nominatim's freeform text search can fail to resolve a well-formed
-// address that its own structured search handles fine, since its
-// tokenizer sometimes can't split a standard US mailing address (e.g.
-// "742 Evergreen Terrace, Springfield, IL 62704") into the right pieces
-// on its own. Structured fields are tried first for anything that looks
-// like a standard address, then the plain freeform search either way,
-// covering informal text (event locations, POI names) that structured
-// fields can't represent at all.
+function parseCoordinateText(text) {
+  const match = String(text).trim().match(
+    /^([NS])?\s*(-?\d{1,2}(?:\.\d+)?)\s*°?\s*([NS])?\s*[,\s]\s*([EW])?\s*(-?\d{1,3}(?:\.\d+)?)\s*°?\s*([EW])?$/i
+  );
+  if (!match) return null;
+
+  let latitude = Number(match[2]);
+  let longitude = Number(match[5]);
+  const latHemisphere = (match[1] || match[3] || "").toUpperCase();
+  const lonHemisphere = (match[4] || match[6] || "").toUpperCase();
+  if (latHemisphere === "S") latitude = -Math.abs(latitude);
+  if (latHemisphere === "N") latitude = Math.abs(latitude);
+  if (lonHemisphere === "W") longitude = -Math.abs(longitude);
+  if (lonHemisphere === "E") longitude = Math.abs(longitude);
+
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
+  if (Math.abs(latitude) > 90 || Math.abs(longitude) > 180) return null;
+  return { latitude, longitude };
+}
+
+const geocodeInFlight = new Map();
+
 async function geocodeViaNominatim(text, cacheKey) {
   if (!text) return null;
 
-  // Raw "lat, lon" passes straight through — the guaranteed escape hatch
-  // for addresses no geocoder resolves correctly (OSM gaps, new
-  // construction, USPS-vs-OSM city disputes). Long-press the spot in the
-  // Maps app and paste the numbers.
-  const coordMatch = text.match(/^(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)$/);
-  if (coordMatch) {
-    const latitude = Number(coordMatch[1]);
-    const longitude = Number(coordMatch[2]);
-    if (Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180) return { latitude, longitude };
-  }
+  const pasted = parseCoordinateText(text);
+  if (pasted) return pasted;
 
-  const cached = getCacheEntry(cacheKey, null); // null maxAge = never stale
-  const coordsByText = cached?.data ?? {};
-  if (coordsByText[text]) return coordsByText[text];
+  const hit = getCacheEntry(cacheKey, null)?.data?.[text];
+  if (hit) return hit;
 
-  // Failures are remembered too, for a while. Without this an address
-  // OpenStreetMap simply can't resolve costs its full three-request
-  // ladder on every single render, forever — the single biggest way this
-  // script can run itself out of a widget's time budget. Re-checked
-  // periodically so a street OSM adds later starts working on its own.
   const failures = getCacheEntry(GEOCODE_FAILURE_CACHE_KEY, GEOCODE_FAILURE_RETRY_MINUTES);
   if (failures && !failures.stale && failures.data[text]) return null;
 
+  if (!geocodeInFlight.has(text)) geocodeInFlight.set(text, resolveAddressOverNetwork(text));
+  const coords = await geocodeInFlight.get(text);
+  if (!coords) return null;
+
+  const latest = getCacheEntry(cacheKey, null)?.data ?? {};
+  setCacheEntry(cacheKey, { ...latest, [text]: coords });
+
+  const recordedFailures = getCacheEntry(GEOCODE_FAILURE_CACHE_KEY, null)?.data;
+  if (recordedFailures?.[text]) {
+    const { [text]: _cleared, ...rest } = recordedFailures;
+    setCacheEntry(GEOCODE_FAILURE_CACHE_KEY, rest);
+  }
+  return coords;
+}
+
+async function resolveAddressOverNetwork(text) {
   try {
     const structured = parseUSAddressParts(text);
     let result = structured ? await requestNominatimCoords(structured) : null;
 
-    // The USPS mailing city and OpenStreetMap's administrative city often
-    // disagree near metro edges, and a mismatched city field guarantees
-    // zero results — so retry without the city. But metro street grids
-    // repeat street names, and this rung once matched a same-named street
-    // 11km away in the neighboring city, so the result only counts if the
-    // zip it comes back with is the zip that was asked for. A miss here
-    // is better than a confident wrong pin — for those, the coordinate
-    // passthrough above is the reliable answer.
     if (!result && structured) {
       const cityless = await requestNominatimCoords({
         street: structured.street,
@@ -1375,14 +1238,12 @@ async function geocodeViaNominatim(text, cacheKey) {
 
     if (!result) result = await requestNominatimCoords({ q: text });
     if (!result) {
+      const failures = getCacheEntry(GEOCODE_FAILURE_CACHE_KEY, GEOCODE_FAILURE_RETRY_MINUTES);
       const known = failures && !failures.stale ? failures.data : {};
       setCacheEntry(GEOCODE_FAILURE_CACHE_KEY, { ...known, [text]: true });
       return null;
     }
-
-    const coords = { latitude: result.latitude, longitude: result.longitude };
-    setCacheEntry(cacheKey, { ...coordsByText, [text]: coords });
-    return coords;
+    return { latitude: result.latitude, longitude: result.longitude };
   } catch (e) {
     console.warn(`Couldn't geocode "${text}" via Nominatim (${e.message}); skipping.`);
     return null;
@@ -1399,30 +1260,41 @@ const GEOFENCE_PLACES = [
   { settingsKey: "gymAddress", label: "the Gym" },
 ];
 
-// Shared by geofence and event-arrival checks so a render that needs both
-// only triggers one GPS fix rather than two. Location.current() rejects if
-// the user hasn't granted (or has denied) location permission — caught
-// here, once, so that's a silent skip rather than a crashed widget.
-async function getCurrentLocationSafely() {
-  try {
-    return await Location.current();
-  } catch (e) {
-    console.warn(`Couldn't determine current location (${e.message}); skipping location-based checks.`);
-    return null;
+const LOCATION_CACHE_KEY = "locationFix";
+const LOCATION_MAX_AGE_MINUTES = { precise: 10, weather: 60 };
+let locationFixPromise = null;
+
+async function getLocation(purpose = "precise") {
+  const maxAge = LOCATION_MAX_AGE_MINUTES[purpose] ?? LOCATION_MAX_AGE_MINUTES.precise;
+  const cached = getCacheEntry(LOCATION_CACHE_KEY, maxAge);
+  if (cached && !cached.stale) return cached.data;
+
+  // Two callers in one render share a single in-flight request instead of each starting their own.
+  if (!locationFixPromise) {
+    locationFixPromise = (async () => {
+      try {
+        Location.setAccuracyToHundredMeters();
+        const fix = await Location.current();
+        const coords = {
+          latitude: fix.latitude,
+          longitude: fix.longitude,
+          horizontalAccuracy: fix.horizontalAccuracy,
+        };
+        setCacheEntry(LOCATION_CACHE_KEY, coords);
+        return coords;
+      } catch (e) {
+        console.warn(`Couldn't determine current location (${e.message}); using the last known one if there is one.`);
+        return getCacheEntry(LOCATION_CACHE_KEY, null)?.data ?? null;
+      }
+    })();
   }
+  return locationFixPromise;
 }
 
-// A GPS/Wi-Fi/cell fix is never exact — Location.current()'s own
-// horizontalAccuracy reports how uncertain THIS particular reading is, in
-// meters, and indoors (a workplace, a gym) that can easily be 50-150m. A
-// hard "distance <= radius" comparison with no allowance for that means a
-// device that hasn't physically moved can still flicker in and out of a
-// geofence purely because one fix happened to be noisier than the last —
-// exactly the "keeps intermittently showing" symptom this fixes. Widening
-// the effective radius by the reading's own accuracy (capped, so a truly
-// bad fix can't make the geofence match almost anywhere) treats "might
-// still be inside, given how uncertain this fix is" as inside, rather than
-// as a false "you left."
+async function getCurrentLocationSafely() {
+  return getLocation("precise");
+}
+
 const GEOFENCE_ACCURACY_BUFFER_CAP_METERS = 100;
 
 function effectiveGeofenceRadius(currentLocation, radiusMeters) {
@@ -1431,13 +1303,6 @@ function effectiveGeofenceRadius(currentLocation, radiusMeters) {
   return radiusMeters + Math.min(accuracy, GEOFENCE_ACCURACY_BUFFER_CAP_METERS);
 }
 
-// Remembers when the device first showed up at the currently-matched
-// place, so the card can say "since 9:02 AM" and expire after
-// geofenceLingerMinutes instead of occupying the widget for an entire
-// workday repeating something that stopped being news after the first few
-// minutes. The timestamp only resets when the matched place changes or
-// after the device has actually been detected away (clearGeofencePresence)
-// — a single failed location fix in between doesn't restart the clock.
 const GEOFENCE_PRESENCE_KEY = "geofencePresence";
 
 function trackGeofencePresence(label) {
@@ -1452,9 +1317,6 @@ function clearGeofencePresence() {
   if (getCacheEntry(GEOFENCE_PRESENCE_KEY)) clearCacheEntry(GEOFENCE_PRESENCE_KEY);
 }
 
-// Shared by both detection paths below: stamps (or reuses) the arrival
-// time and applies the linger window — after geofenceLingerMinutes at the
-// same place the state stops claiming the widget (0 = never expires).
 function geofenceResult(label, distanceMeters, coords, settings) {
   const arrivedAt = trackGeofencePresence(label);
   const lingerMinutes = settings.location.geofenceLingerMinutes;
@@ -1462,20 +1324,7 @@ function geofenceResult(label, distanceMeters, coords, settings) {
   return { label, distanceMeters, coords, arrivedAt };
 }
 
-// Returns `{ label, distanceMeters, coords, arrivedAt }` for the first
-// configured place the device is currently within range of, or null if
-// the feature is off, no place is configured, currentLocation is null
-// (permission denied/error), or the presence has outlived its linger
-// window.
 async function checkGeofence(settings, currentLocation) {
-  // A fresh Shortcuts "arrived" flag (see MARK: - Shortcuts Bridge) wins
-  // immediately — independent of the Geofence Alert toggle below, and
-  // without needing a live GPS fix at all. That's the actual point of
-  // wiring it in: Shortcuts' own "Arrive at Location" automation already
-  // confirmed you're there via a real background OS trigger, so there's
-  // nothing left here to poll for. distanceMeters is reported as 0 (not
-  // measured) since that confirmation, not a live GPS reading, is what's
-  // being trusted.
   const shortcutPlace = readShortcutArrival(settings);
   if (shortcutPlace) {
     const matched = GEOFENCE_PLACES.find((p) => p.settingsKey.toLowerCase().startsWith(shortcutPlace));
@@ -1506,22 +1355,17 @@ async function checkGeofence(settings, currentLocation) {
       coords.longitude
     );
     if (distanceMeters <= effectiveRadius) {
-      // coords is kept around (not just distance/label) so tap-to-open can
-      // route straight to this place in Maps instead of just naming it.
       return geofenceResult(place.label, distanceMeters, coords, settings);
     }
   }
 
-  // Genuinely detected away from every configured place (not just a failed
-  // fix, which bails out earlier) — reset so the next arrival restarts the
-  // clock.
   clearGeofencePresence();
   return null;
 }
 
 // MARK: - Event Arrival
 
-const NOMINATIM_CACHE_KEY = "nominatimGeocodedLocationsV2"; // versioned — see GEOCODE_CACHE_KEY
+const NOMINATIM_CACHE_KEY = "nominatimGeocodedLocationsV2";
 const EVENT_ARRIVAL_RADIUS_METERS = 150;
 const EVENT_ARRIVAL_LEAD_MINUTES = 30; // how early the arrival window opens before the event's start
 
@@ -1529,24 +1373,15 @@ async function geocodeEventLocation(locationText) {
   return geocodeViaNominatim(locationText, NOMINATIM_CACHE_KEY);
 }
 
-// True from EVENT_ARRIVAL_LEAD_MINUTES before the event's start through
-// arrivalMessageLingerMinutes after it.
 function isWithinArrivalWindow(event, settings, now = Date.now()) {
   const windowStart = event.startDate.getTime() - EVENT_ARRIVAL_LEAD_MINUTES * 60000;
   const windowEnd = event.startDate.getTime() + settings.behavior.arrivalMessageLingerMinutes * 60000;
   return now >= windowStart && now <= windowEnd;
 }
 
-// Returns `{ event, distanceMeters }` for the first event, among ones
-// already known to be in their arrival time window, whose geocoded
-// location is within EVENT_ARRIVAL_RADIUS_METERS of currentLocation.
 async function checkEventArrival(candidateEvents, currentLocation) {
   if (!currentLocation || candidateEvents.length === 0) return null;
 
-  // Same fix-uncertainty allowance as checkGeofence above — otherwise a
-  // noisier-than-usual fix while genuinely at the event's location can
-  // read as just outside EVENT_ARRIVAL_RADIUS_METERS and flicker the
-  // "Welcome to..." message on and off.
   const effectiveRadius = effectiveGeofenceRadius(currentLocation, EVENT_ARRIVAL_RADIUS_METERS);
   for (const event of candidateEvents) {
     const coords = await geocodeEventLocation(event.location);
@@ -1568,16 +1403,11 @@ async function checkEventArrival(candidateEvents, currentLocation) {
 
 // MARK: - Travel Estimate
 
-// Real driving routes from OSRM's public server — free, keyless, verified
-// live (response: { code: "Ok", routes: [{ duration: seconds, distance:
-// meters }] }). No live traffic on the public server, but an actual road
-// route beats straight-line distance by a wide margin. Results are cached
-// briefly, keyed by coordinates rounded to ~110m, so a stationary device
-// re-renders from cache instead of re-asking for the same route — the
-// public server is a shared courtesy resource, not something to hammer.
 const OSRM_ROUTE_CACHE_KEY = "osrmRoutes";
 const OSRM_ROUTE_CACHE_MINUTES = 15;
 const OSRM_REQUEST_TIMEOUT_SECONDS = 5;
+
+const routeInFlight = new Map();
 
 async function fetchDrivingRoute(fromCoords, toCoords) {
   const round = (value) => Math.round(Number(value) * 1000) / 1000;
@@ -1586,9 +1416,12 @@ async function fetchDrivingRoute(fromCoords, toCoords) {
   const cached = getCacheEntry(OSRM_ROUTE_CACHE_KEY, OSRM_ROUTE_CACHE_MINUTES);
   if (cached && !cached.stale && cached.data[routeKey]) return cached.data[routeKey];
 
+  if (!routeInFlight.has(routeKey)) routeInFlight.set(routeKey, requestDrivingRoute(fromCoords, toCoords, routeKey, round));
+  return routeInFlight.get(routeKey);
+}
+
+async function requestDrivingRoute(fromCoords, toCoords, routeKey, round) {
   try {
-    // Routing is an upgrade over the straight-line estimate, never a
-    // requirement — skipped entirely when the budget is thin.
     if (!hasRenderBudget(OSRM_REQUEST_TIMEOUT_SECONDS * 1000)) return null;
     const url = `https://router.project-osrm.org/route/v1/driving/${round(fromCoords.longitude)},${round(fromCoords.latitude)};${round(toCoords.longitude)},${round(toCoords.latitude)}?overview=false`;
     const request = new Request(url);
@@ -1600,11 +1433,10 @@ async function fetchDrivingRoute(fromCoords, toCoords) {
     const result = {
       distanceMeters: route.distance,
       minutes: Math.max(Math.round(route.duration / 60), 1),
+      estimated: false,
     };
-    // Routes for other from/to pairs in the window are kept — one shared
-    // entry, merged rather than replaced, since a render can need both the
-    // commute route and an event route.
-    const routes = cached && !cached.stale ? cached.data : {};
+    const latest = getCacheEntry(OSRM_ROUTE_CACHE_KEY, OSRM_ROUTE_CACHE_MINUTES);
+    const routes = latest && !latest.stale ? latest.data : {};
     setCacheEntry(OSRM_ROUTE_CACHE_KEY, { ...routes, [routeKey]: result });
     return result;
   } catch (e) {
@@ -1613,9 +1445,6 @@ async function fetchDrivingRoute(fromCoords, toCoords) {
   }
 }
 
-// Straight-line distance ÷ assumed speed — the fallback when the routing
-// request fails or times out, and the pre-check for gates that shouldn't
-// cost a network call (the commute's "already at work"/">100km" checks).
 function straightLineEstimate(fromCoords, toCoords, settings) {
   const distanceMeters = haversineDistanceMeters(
     fromCoords.latitude,
@@ -1624,7 +1453,7 @@ function straightLineEstimate(fromCoords, toCoords, settings) {
     toCoords.longitude
   );
   const metersPerMinute = (settings.behavior.assumedTravelSpeedMph * 1609.34) / 60;
-  return { distanceMeters, minutes: Math.round(distanceMeters / metersPerMinute) };
+  return { distanceMeters, minutes: Math.round(distanceMeters / metersPerMinute), estimated: true };
 }
 
 async function computeTravelEstimate(event, currentLocation, settings) {
@@ -1634,7 +1463,7 @@ async function computeTravelEstimate(event, currentLocation, settings) {
   if (!coords) return null;
 
   const route = await fetchDrivingRoute(currentLocation, coords);
-  return route ?? straightLineEstimate(currentLocation, coords, settings);
+  return { ...(route ?? straightLineEstimate(currentLocation, coords, settings)), coords };
 }
 
 function formatTravelEstimate(travelEstimate) {
@@ -1642,38 +1471,113 @@ function formatTravelEstimate(travelEstimate) {
   return travelEstimate.minutes <= 1 ? " · ~1 min away" : ` · ~${travelEstimate.minutes} min away`;
 }
 
+function leaveByPillColor(minutesUntilLeave) {
+  return minutesUntilLeave <= 0 ? PILL_COLORS.leaveNow : PILL_COLORS.countdown;
+}
+
 // MARK: - Morning Commute
 
-// Weekday-morning window during which the commute estimate (and the
-// morning-high briefing) are relevant at all. Fixed hours rather than yet
-// another pair of settings fields — the toggles are the customization.
 const MORNING_START_HOUR = 5;
 const MORNING_END_HOUR = 10;
 
-function isWeekdayMorning(date = new Date()) {
-  const day = date.getDay();
+const WEEKDAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+function isWorkDayOfWeek(settings, date = new Date()) {
+  const days = settings.location.workDays;
+  if (!Array.isArray(days) || days.length === 0) return date.getDay() >= 1 && date.getDay() <= 5;
+  return days.includes(date.getDay());
+}
+
+function isCommuteMorning(settings, date = new Date()) {
   const hour = date.getHours();
-  return day >= 1 && day <= 5 && hour >= MORNING_START_HOUR && hour < MORNING_END_HOUR;
+  return isWorkDayOfWeek(settings, date) && hour >= MORNING_START_HOUR && hour < MORNING_END_HOUR;
+}
+
+// A one-tap "not today", for a day off that doesn't follow any pattern.
+const COMMUTE_SKIP_KEY = "commuteSkipDay";
+
+function isCommuteSkippedToday() {
+  return getCacheEntry(COMMUTE_SKIP_KEY, null)?.data === rotationDayKey();
+}
+
+// Birthdays ticked off on the widget's ○ row and put away for the day.
+const BIRTHDAY_DONE_KEY = "birthdayDoneDay";
+
+function birthdaysDoneToday() {
+  const entry = getCacheEntry(BIRTHDAY_DONE_KEY, null)?.data;
+  return entry?.day === rotationDayKey() ? entry.names ?? [] : [];
+}
+
+function markBirthdaysDone(names) {
+  setCacheEntry(BIRTHDAY_DONE_KEY, { day: rotationDayKey(), names: [...new Set([...birthdaysDoneToday(), ...names])] });
+}
+
+function birthdayFirstName(title) {
+  return String(title).replace(/\s*[’']s?\s+birthday\s*$/i, "").trim().split(" ")[0];
+}
+
+// The ○ row: tap it once you've wished them, and the birthday leaves the widget for the day.
+function birthdayCheckRow(names) {
+  const firsts = names.map(birthdayFirstName);
+  const who = firsts.length <= 2 ? firsts.join(" & ") : `${firsts.slice(0, -1).join(", ")} & ${firsts[firsts.length - 1]}`;
+  return {
+    icon: { glyph: "circle", tint: new Color("#ff6482") },
+    text: `Wish ${who} a happy birthday`,
+    action: { title: `Mark ${who}'s birthday as wished`, id: `birthday-done:${names.join("|")}` },
+  };
+}
+
+function setCommuteSkippedToday(skipped) {
+  if (skipped) setCacheEntry(COMMUTE_SKIP_KEY, rotationDayKey());
+  else clearCacheEntry(COMMUTE_SKIP_KEY);
 }
 
 // Whether the commute estimate should consider today a work day at all.
-// Without a work-schedule calendar configured, every weekday morning is
-// assumed to be one (the original behavior) — most people don't have a
-// dedicated shift calendar, so this needs to fail open rather than
-// demanding a setting nobody's filled in. Once configured, "today" only
-// counts if there's an actual event on that specific calendar, so a day
-// off (no shift scheduled) correctly skips the commute instead of
-// guessing from the weekday alone. Same fail-open logic if the saved
-// calendar identifier no longer resolves (deleted/renamed) — silently
-// hiding the commute forever because of a stale identifier would be worse
-// than occasionally showing it on an actual day off.
-async function isWorkDayToday(settings) {
-  const calendarId = settings.location.workScheduleCalendarId;
-  if (!calendarId) return true;
-
+async function findWorkCalendar(settings) {
+  const { workScheduleCalendarId: id, workScheduleCalendarTitle: title } = settings.location;
   const calendars = await getEventCalendars();
-  const calendar = calendars.find((c) => c.identifier === calendarId);
-  if (!calendar) return true;
+  return calendars.find((c) => c.identifier === id)
+    ?? (title ? calendars.find((c) => c.title === title) : null)
+    ?? null;
+}
+
+// A work badge in the Lock Screen circle the evening before a shift.
+const WORK_BADGE_GLYPH = "lanyardcard.fill";
+
+async function fetchUpcomingShift(settings, now = new Date()) {
+  if (!settings.location.workScheduleCalendarId) return null;
+  try {
+    const calendar = await findWorkCalendar(settings);
+    if (!calendar) return null;
+    const dayOffset = windDownIsAfterMidnight(settings, now) ? 0 : 1;
+    const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset);
+    const dayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset + 1);
+    const events = await CalendarEvent.between(dayStart, dayEnd, [calendar]);
+    return events.filter((event) => !event.isAllDay && event.startDate > now).sort((a, b) => a.startDate - b.startDate)[0] ?? null;
+  } catch (e) {
+    console.warn(`Couldn't read the work calendar (${e.message}); no work badge.`);
+    return null;
+  }
+}
+
+function workBadgeLines(shift, settings, when) {
+  const time = formatClockTime(shift.startDate, settings);
+  return { glyph: WORK_BADGE_GLYPH, title: `Work · ${time}`, subtitle: when, inline: `Work ${time}`, compact: { glyph: WORK_BADGE_GLYPH, value: time } };
+}
+
+function isSameEvent(a, b) {
+  if (!a || !b) return false;
+  if (a.identifier && a.identifier === b.identifier) return true;
+  return a.title === b.title && +a.startDate === +b.startDate;
+}
+
+async function isWorkDayToday(settings) {
+  if (isCommuteSkippedToday()) return false;
+  if (!isWorkDayOfWeek(settings)) return false;
+  if (!settings.location.workScheduleCalendarId) return true;
+
+  const calendar = await findWorkCalendar(settings);
+  if (!calendar) return false;
 
   const startOfDay = new Date();
   startOfDay.setHours(0, 0, 0, 0);
@@ -1682,15 +1586,38 @@ async function isWorkDayToday(settings) {
   return events.length > 0;
 }
 
-// Same straight-line-distance ÷ assumed-speed approximation (and same
-// honesty caveat) as the event travel estimate. Skips itself when already
-// at work (within the geofence radius) or implausibly far away (>100km —
-// almost certainly traveling, where a "commute" number is meaningless).
 const COMMUTE_MAX_DISTANCE_METERS = 100000;
+
+// When the drive home is worth showing.
+const EVENING_COMMUTE_START_HOUR = 15;
+const EVENING_COMMUTE_END_HOUR = 19;
+
+async function checkEveningCommute(settings, currentLocation, placeLabel) {
+  if (!settings.behavior.commuteEstimateEnabled || !settings.behavior.eveningCommuteEnabled) return null;
+  if (!currentLocation || placeLabel !== "Work") return null;
+  if (isCommuteSkippedToday()) return null;
+  const hour = new Date().getHours();
+  if (hour < EVENING_COMMUTE_START_HOUR || hour >= EVENING_COMMUTE_END_HOUR) return null;
+
+  const address = settings.location.homeAddress;
+  if (!address) return null;
+  const coords = await geocodeAddress(address);
+  if (!coords) return null;
+
+  const straightLineMeters = haversineDistanceMeters(
+    currentLocation.latitude, currentLocation.longitude, coords.latitude, coords.longitude
+  );
+  if (straightLineMeters > COMMUTE_MAX_DISTANCE_METERS) return null;
+
+  const route = await fetchDrivingRoute(currentLocation, coords);
+  const estimate = route ?? straightLineEstimate(currentLocation, coords, settings);
+  return { minutes: Math.max(estimate.minutes, 1), distanceMeters: estimate.distanceMeters, coords };
+}
 
 async function checkMorningCommute(settings, currentLocation, isWorkDay) {
   if (!settings.behavior.commuteEstimateEnabled || !currentLocation) return null;
-  if (!isWeekdayMorning()) return null;
+  if (isCommuteSkippedToday()) return null;
+  if (!isCommuteMorning(settings)) return null;
   if (!isWorkDay) return null;
   const address = settings.location.workAddress;
   if (!address) return null;
@@ -1698,9 +1625,6 @@ async function checkMorningCommute(settings, currentLocation, isWorkDay) {
   const coords = await geocodeAddress(address);
   if (!coords) return null;
 
-  // The "already at work" and "implausibly far" gates stay on the cheap
-  // straight-line distance — no point spending a routing request deciding
-  // whether to skip showing anything.
   const straightLineMeters = haversineDistanceMeters(
     currentLocation.latitude,
     currentLocation.longitude,
@@ -1716,14 +1640,114 @@ async function checkMorningCommute(settings, currentLocation, isWorkDay) {
 }
 
 // MARK: - Shortcuts Bridge
-//
-// Reads whatever "Live Context Bridge.js" (a separate script) has written
-// into the shared cache from an iOS/iPadOS Shortcuts automation — nothing
-// here ever triggers a Shortcut or waits on one; it just checks, on each
-// normal render, whether fresh data happens to be sitting in the cache
-// already. Freshness is checked the same way as every other cached fetch
-// in this file (getCacheEntry's own maxAgeMinutes), so a flag from a
-// Shortcut that hasn't run in hours is treated as stale, not authoritative.
+
+function shortcutNumber(value) {
+  return value != null && value !== "" && Number.isFinite(Number(value)) ? Number(value) : null;
+}
+
+function shortcutText(value, field) {
+  const text = String(value ?? "").trim();
+  if (!text) throw new Error(`"${field}" is required`);
+  return text;
+}
+
+const SHORTCUT_INPUTS = {
+  // { place: "home" | "work" | "gym" }, from an "Arrive" automation.
+  arrival: (input) => {
+    const place = String(input.place ?? "").toLowerCase();
+    if (!["home", "work", "gym"].includes(place)) throw new Error(`"place" must be home, work, or gym, not "${input.place}"`);
+    setCacheEntry("shortcutArrival", { place });
+  },
+  // From a "Leave" automation: clears the arrival flag now rather than letting it age out.
+  departure: () => clearCacheEntry("shortcutArrival"),
+  // { count }, today's steps from "Find Health Samples".
+  steps: (input) => {
+    const count = shortcutNumber(input.count);
+    if (count == null || count < 0) throw new Error(`"count" must be a non-negative number, not "${input.count}"`);
+    setCacheEntry("shortcutSteps", { count: Math.round(count) });
+  },
+  weather: (input) => {
+    const tempF = shortcutNumber(input.tempF);
+    if (tempF == null) throw new Error(`"tempF" must be a number, not "${input.tempF}"`);
+    setCacheEntry("shortcutWeather", {
+      tempF,
+      condition: String(input.condition ?? "Clouds"),
+      humidityPercent: shortcutNumber(input.humidityPercent),
+      windMph: shortcutNumber(input.windMph),
+      sunriseISO: input.sunriseISO ?? null,
+      sunsetISO: input.sunsetISO ?? null,
+    });
+  },
+  sleep: (input) => {
+    const [value, perHour] = [[input.hours, 1], [input.minutes, 60], [input.seconds, 3600]]
+      .find(([v]) => shortcutNumber(v) != null) ?? [null, 1];
+    const hours = shortcutNumber(value) / perHour;
+    if (value == null || hours < 0) throw new Error('one of "hours", "minutes", or "seconds" must be a non-negative number');
+    setCacheEntry("shortcutSleep", { hours: Math.round(hours * 100) / 100 });
+  },
+  // { exerciseMinutes?, standHours?, activeCalories? }: at least one.
+  activity: (input) => {
+    const ring = (value) => { const n = shortcutNumber(value); return n != null && n >= 0 ? n : null; };
+    const data = { exerciseMinutes: ring(input.exerciseMinutes), standHours: ring(input.standHours), activeCalories: ring(input.activeCalories) };
+    if (Object.values(data).every((v) => v == null)) throw new Error('send at least one of "exerciseMinutes", "standHours", "activeCalories"');
+    for (const key of ["moveGoal", "exerciseGoal", "standGoal"]) {
+      const goal = ring(input[key]);
+      if (goal) data[key] = goal;
+    }
+    setCacheEntry("shortcutActivity", data);
+  },
+  // { title, artist? }, from "Get Currently Playing Media".
+  nowPlaying: (input) => {
+    setCacheEntry("shortcutNowPlaying", { title: shortcutText(input.title, "title"), artist: input.artist ? String(input.artist).trim() : null });
+  },
+  // { title, subtitle?, glyph? }: any short message ("Laundry done").
+  message: (input) => {
+    setCacheEntry("shortcutMessage", {
+      title: shortcutText(input.title, "title"),
+      subtitle: input.subtitle ? String(input.subtitle).trim() : null,
+      glyph: input.glyph ? String(input.glyph).trim() : null,
+    });
+  },
+  // { imageBase64, variant?: "light" | "dark" }: replaces a background image file.
+  background: (input) => {
+    const variant = String(input.variant ?? "light").toLowerCase();
+    if (!BACKGROUND_IMAGE_FILENAMES[variant]) throw new Error(`"variant" must be light or dark, not "${input.variant}"`);
+    const data = Data.fromBase64String(String(input.imageBase64 ?? "").trim());
+    const image = data && Image.fromData(data);
+    if (!image) throw new Error('"imageBase64" must be an image run through "Base64 Encode"');
+    getFileManager().writeImage(getBackgroundImagePath(variant), image);
+    clearScrimmedBackground(variant);
+  },
+  // { name }, from a Focus automation.
+  focus: (input) => setCacheEntry("shortcutFocus", { name: shortcutText(input.name, "name") }),
+  focusOff: () => clearCacheEntry("shortcutFocus"),
+  alarm: (input) => {
+    const time = Date.parse(String(input.timeISO ?? ""));
+    if (!Number.isFinite(time)) throw new Error(`"timeISO" must be an ISO 8601 date, not "${input.timeISO}"`);
+    setCacheEntry("shortcutAlarm", { timeISO: new Date(time).toISOString() });
+  },
+};
+
+function applyShortcutInput(raw) {
+  let input = raw;
+  if (typeof raw === "string") {
+    try { input = JSON.parse(raw); } catch { return false; }
+  }
+  if (Array.isArray(input)) return input.map(applyShortcutInput).some(Boolean); // a list of them
+  if (input?.type == null) return false;
+  const write = SHORTCUT_INPUTS[input.type];
+  if (!write) {
+    console.error(`Unknown type "${input.type}"; expected one of ${Object.keys(SHORTCUT_INPUTS).join(", ")}`);
+    return true;
+  }
+  try {
+    write(input);
+    console.log(`Recorded ${input.type}.`);
+  } catch (e) {
+    console.error(`Couldn't record ${input.type}: ${e.message}`);
+  }
+  return true;
+}
 
 function readShortcutArrival(settings) {
   if (!settings.behavior.shortcutArrivalEnabled) return null;
@@ -1737,24 +1761,10 @@ function readShortcutSteps(settings) {
   return cached && !cached.stale ? cached.data.count : null;
 }
 
-// SF Symbol condition ids (weatherSymbolName's own switch) don't apply
-// here — Shortcuts-sourced weather instead carries a plain condition
-// name, mapped to the same OpenWeatherMap `main` category strings
-// (Clear/Clouds/Rain/...) the rest of this file's icon/priority logic
-// already keys off of, so downstream code doesn't need its own separate
-// path for a Shortcuts-sourced reading versus an OpenWeatherMap one.
-// The bridge's contract always sends Fahrenheit/mph (see Live Context
-// Bridge.js) regardless of this widget's own Temperature Units setting —
-// every downstream formatter (formatTemperature, formatWeatherDetail)
-// assumes weather.main.temp/wind.speed are already in whatever unit
-// settings.weather.units says, the same way OpenWeatherMap's own response
-// arrives pre-converted by its `units` query param. Converting here once
-// is what keeps every one of those formatters correct without needing a
-// separate code path for a Shortcuts-sourced reading.
 function convertFromFahrenheit(tempF, units) {
   if (units === "imperial") return tempF;
   const celsius = (tempF - 32) * (5 / 9);
-  return units === "standard" ? celsius + 273.15 : celsius;
+  return celsius;
 }
 
 function convertFromMph(mph, units) {
@@ -1770,8 +1780,6 @@ function readShortcutWeather(settings) {
   const units = settings.weather.units;
   const conditionToId = { Thunderstorm: 200, Drizzle: 300, Rain: 500, Snow: 600, Fog: 741, Clear: 800, Clouds: 803 };
 
-  // Only known if the Shortcut provided sunrise/sunset — without them this
-  // just defaults to day icons rather than guessing.
   const now = Date.now();
   const isNight =
     d.sunriseISO && d.sunsetISO &&
@@ -1794,9 +1802,6 @@ function readShortcutWeather(settings) {
       sunrise: d.sunriseISO ? Math.floor(new Date(d.sunriseISO).getTime() / 1000) : undefined,
       sunset: d.sunsetISO ? Math.floor(new Date(d.sunsetISO).getTime() / 1000) : undefined,
     },
-    // No coordinates from Shortcuts — severe alerts, the Open-Meteo
-    // forecast, and air quality (which all need coord) simply skip
-    // themselves while this is in use, same as if geocoding failed.
     coord: null,
   };
 }
@@ -1831,9 +1836,6 @@ function readShortcutFocus(settings) {
   return cached && !cached.stale ? cached.data.name : null;
 }
 
-// Valid only while the alarm is actually upcoming (and within 24h, so an
-// alarm set days out doesn't masquerade as tonight's) — no freshness
-// setting needed, time itself expires it.
 function readShortcutAlarm(settings) {
   if (!settings.behavior.shortcutAlarmEnabled) return null;
   const cached = getCacheEntry("shortcutAlarm", null);
@@ -1844,12 +1846,6 @@ function readShortcutAlarm(settings) {
 }
 
 // MARK: - Stat History (streaks & trends)
-//
-// A rolling ~3 weeks of daily values for the Shortcuts-fed stats, so the
-// steps/sleep cards can say "up vs your average" and "5-day streak"
-// instead of a bare number with no reference point. Same local-cache-only
-// posture as everything else; records automatically whenever those states
-// have data — there's nothing to configure.
 const STAT_HISTORY_KEY = "statHistory";
 const STAT_HISTORY_KEEP_DAYS = 21;
 
@@ -1857,9 +1853,6 @@ function statHistoryDayKey(date = new Date()) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-// Overwrites today's value with the latest reading (a step count grows all
-// day; the last write of the day wins) and prunes beyond the keep window.
-// Skips the disk write when today's stored value is already current.
 function recordStatHistory(stat, value) {
   const history = getCacheEntry(STAT_HISTORY_KEY)?.data ?? {};
   const days = history[stat] ?? {};
@@ -1873,9 +1866,7 @@ function recordStatHistory(stat, value) {
   setCacheEntry(STAT_HISTORY_KEY, history);
 }
 
-// Compares today's value against the average of the last 7 recorded days
-// (excluding today). Null until at least 3 prior days exist — a trend
-// against one data point is a coin flip in costume.
+// Compares today's value against the average of the last 7 recorded days (excluding today).
 function statTrend(stat, todayValue) {
   const days = getCacheEntry(STAT_HISTORY_KEY)?.data?.[stat] ?? {};
   const today = statHistoryDayKey();
@@ -1906,24 +1897,24 @@ function statStreakDays(stat) {
 
 // MARK: - Widget Model
 
-// The order the priority cascade checks states in — first match wins.
-// Severe weather (in its prominent window) and Wind Down are deliberately
-// NOT in this list: one is a safety override that should never be
-// demotable below anything, the other is a whole-widget mode that
-// preempts the cascade entirely. "default" is the fallback when nothing
-// matches, so it isn't listed either.
 const DEFAULT_PRIORITY_ORDER = [
+  "leave-by",
   "high-value-event",
   "rain-incoming",
   "event-arrival",
+  "conflict",
+  "event-weather",
   "event",
   "custom-message",
   "commute",
+  "commute-home",
   "geofence",
   "battery",
   "weather",
+  "rain-later",
   "air-quality",
   "uv",
+  "sunset",
   "holiday",
   "birthdays",
   "reminders",
@@ -1937,17 +1928,23 @@ const DEFAULT_PRIORITY_ORDER = [
 
 // Human-readable names for the priority picker UI.
 const PRIORITY_LABELS = {
+  "leave-by": "Leave Now",
   "high-value-event": "Starred Event",
   "rain-incoming": "Rain Incoming",
   "event-arrival": "Event Arrival",
   event: "Upcoming Event",
   "custom-message": "Custom Message (Shortcuts)",
   commute: "Morning Commute",
+  "commute-home": "Commute Home",
+  conflict: "Double-Booked",
+  "event-weather": "Weather at Events",
   geofence: "At a Place",
   battery: "Low Battery",
   weather: "Active Weather",
+  "rain-later": "Rain Later Today",
   "air-quality": "Air Quality",
   uv: "UV Alert",
+  sunset: "Sunset",
   holiday: "Holiday",
   birthdays: "Birthdays",
   reminders: "Reminders Due",
@@ -1959,11 +1956,6 @@ const PRIORITY_LABELS = {
   "now-playing": "Now Playing (Shortcuts)",
 };
 
-// Repairs a stored priority order into something safe to iterate: drops
-// keys that no longer exist (or duplicates), then appends any known key
-// the stored list is missing — so an order saved before a new state was
-// added still includes that state (at its default position among the
-// leftovers) instead of silently never showing it.
 function normalizePriorityOrder(storedOrder) {
   const known = new Set(DEFAULT_PRIORITY_ORDER);
   const seen = new Set();
@@ -1981,57 +1973,24 @@ function normalizePriorityOrder(storedOrder) {
 }
 
 // MARK: - Smart Priorities (routine learning)
-//
-// Opt-in, fully local, and deliberately narrow: it only ever reorders the
-// five ambient personal-stat states below among the slots they already
-// occupy in the priority order — safety alerts, calendar states, and
-// everything else never move, and the block as a whole never rises above
-// or sinks below where the user put it. What it learns is equally simple:
-// at each render it notes which of these states currently has data, keyed
-// by weekday-vs-weekend and 3-hour block — and, when place detection has
-// a fix, by which configured place the device is at (home/work/gym/away).
-// Over a few weeks that becomes "sleep data usually exists on weekday
-// mornings, steps in the evening, now-playing at the gym" — for THIS
-// user's actual routine — and the state most likely to be relevant right
-// now sorts first within the block. Place-specific patterns win once
-// they have enough observations; until then the general time-of-day
-// pattern applies. All of it lives in the local cache file; turning the
-// setting off deletes it.
 const LEARNABLE_PRIORITIES = ["steps", "sleep", "activity", "stocks", "now-playing"];
 const ROUTINE_STATS_KEY = "routineStats";
-// Below this many observations of the current time cell, the configured
-// order is used untouched — reordering off six data points would be noise
-// wearing a smart hat.
 const ROUTINE_MIN_OBSERVATIONS = 8;
-// Counts halve once a cell has seen this many renders, so a changed
-// routine (new job, new gym schedule) wins out over stale history within
-// weeks instead of being outvoted by months of the old pattern.
 const ROUTINE_CELL_CAP = 200;
 
-// "wd-2" = weekday, 06:00-08:59. Coarse on purpose: 16 cells per state
-// fill up in days, not months, and routines rarely hinge on a finer grain.
 function routineCellKey(date = new Date()) {
   const dayType = date.getDay() === 0 || date.getDay() === 6 ? "we" : "wd";
   return `${dayType}-${Math.floor(date.getHours() / 3)}`;
 }
 
-// Compact place tag for cell keys, from the geofence label ("Home" ->
-// "home"). null means no place fix this render — those renders only feed
-// the general cells, never a wrong place cell.
+// Compact place tag for cell keys, from the geofence label ("Home" -> "home").
 function routinePlaceKey(placeLabel) {
   const map = { Home: "home", Work: "work", "the Gym": "gym" };
   return placeLabel ? map[placeLabel] ?? null : null;
 }
 
-// Called once per render (only while the setting is on) with a map of
-// { stateKey: hasDataRightNow }. cellRenders counts every render in the
-// cell, per-state counts only the renders where that state had data — the
-// ratio is the "how often does this exist at this time of day" score.
 function recordRoutineObservation(presenceByState, placeKey) {
   const stats = getCacheEntry(ROUTINE_STATS_KEY)?.data ?? { cellRenders: {}, states: {} };
-  // Every render feeds the general time cell; renders with a place fix
-  // additionally feed that place's own cell, so a place-specific pattern
-  // can emerge without starving the general one.
   const cells = [routineCellKey()];
   if (placeKey) cells.push(`${placeKey}|${routineCellKey()}`);
 
@@ -2056,12 +2015,6 @@ function recordRoutineObservation(presenceByState, placeKey) {
   setCacheEntry(ROUTINE_STATS_KEY, stats);
 }
 
-// Score per learnable state: the fraction of renders in the chosen cell
-// where the state had data (0 when never seen). The current place's own
-// cell wins when it has enough observations; otherwise the general
-// time-of-day cell; null while both are below the observation floor.
-// Returns { scores, cellLabel, renders } so Diagnostics can say exactly
-// which pattern is in effect.
 function routineScoresForNow(placeKey) {
   const stats = getCacheEntry(ROUTINE_STATS_KEY)?.data;
   if (!stats) return null;
@@ -2082,10 +2035,6 @@ function routineScoresForNow(placeKey) {
   return null;
 }
 
-// Reorders only the learnable states, only among their own positions:
-// their slots in the configured order stay fixed, and the best-scoring
-// state takes the earliest of those slots. Ties keep the configured
-// relative order, so with no learned signal this is exactly the identity.
 function applySmartPriorities(order, settings, placeKey) {
   if (!settings.behavior.smartPrioritiesEnabled) return order;
   const scores = routineScoresForNow(placeKey)?.scores;
@@ -2111,9 +2060,119 @@ function applySmartPriorities(order, settings, placeKey) {
   return adjusted;
 }
 
-// Compiles each keyword into a case-insensitive regex, silently skipping
-// any pattern that isn't valid regex rather than letting bad user input
-// (typed into a plain settings text field) crash the widget.
+// MARK: - Manual Dismissal
+const DISMISSED_CARDS_KEY = "dismissedCards";
+
+// Severe weather is not dismissible.
+const UNDISMISSABLE = new Set(["severe-weather", "default"]);
+
+// Reads the ledger, dropping anything whose time is up.
+function activeDismissals() {
+  const stored = getCacheEntry(DISMISSED_CARDS_KEY, null)?.data ?? {};
+  const now = Date.now();
+  const live = {};
+  for (const [key, until] of Object.entries(stored)) {
+    if (Number.isFinite(until) && until > now) live[key] = until;
+  }
+  return live;
+}
+
+function dismissedCardKeys() {
+  return new Set(Object.keys(activeDismissals()));
+}
+
+function dismissCard(key, hours) {
+  if (UNDISMISSABLE.has(key)) return null;
+  const live = activeDismissals();
+  const until = hours == null
+    ? new Date(new Date().setHours(24, 0, 0, 0)).getTime()
+    : Date.now() + hours * 3600000;
+  live[key] = until;
+  setCacheEntry(DISMISSED_CARDS_KEY, live);
+  return until;
+}
+
+function restoreAllCards() {
+  clearCacheEntry(DISMISSED_CARDS_KEY);
+}
+
+// MARK: - Card Rotation
+const CARD_ROTATION_KEY = "cardRotation";
+const ROTATION_MAX_ATTRIBUTED_MINUTES = 60;
+const IMMINENT_EVENT_MINUTES = 60;
+
+function rotationDayKey(date = new Date()) {
+  return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
+}
+
+// Which cards may be benched at all.
+function isRotatableCard(model) {
+  switch (model.priority) {
+    case "default":
+    case "severe-weather":
+    case "rain-incoming":
+    case "event-arrival":
+    case "leave-by":
+    case "battery":
+    case "commute":
+    case "custom-message":
+    case "now-playing":
+      return false;
+    case "event":
+    case "high-value-event":
+      return !model.event || model.event.startDate.getTime() - Date.now() > IMMINENT_EVENT_MINUTES * 60000;
+    default:
+      return true;
+  }
+}
+
+function beginCardRotation(settings) {
+  if (!settings.behavior.cardRotationEnabled) return null;
+
+  const now = Date.now();
+  const state = getCacheEntry(CARD_ROTATION_KEY)?.data ?? { day: null, lastRenderAt: null, lastPrimary: null, states: {} };
+  const today = rotationDayKey();
+  if (state.day !== today) {
+    state.day = today;
+    state.states = {};
+    state.lastPrimary = null;
+  }
+
+  if (state.lastPrimary && state.lastRenderAt) {
+    const elapsed = Math.min((now - state.lastRenderAt) / 60000, ROTATION_MAX_ATTRIBUTED_MINUTES);
+    if (elapsed > 0) {
+      const entry = state.states[state.lastPrimary] ?? { heldMinutes: 0, restUntil: null };
+      entry.heldMinutes += elapsed;
+      if (entry.heldMinutes >= settings.behavior.cardRotationHoldMinutes) {
+        entry.restUntil = now + settings.behavior.cardRotationRestMinutes * 60000;
+        entry.heldMinutes = 0;
+      }
+      state.states[state.lastPrimary] = entry;
+    }
+  }
+
+  const resting = new Set();
+  for (const [key, entry] of Object.entries(state.states)) {
+    if (entry.restUntil && entry.restUntil > now) resting.add(key);
+  }
+  return { state, resting, now };
+}
+
+function finishCardRotation(rotation, model) {
+  if (!rotation) return;
+  rotation.state.lastRenderAt = rotation.now;
+  rotation.state.lastPrimary = model && !model.isPinned && isRotatableCard(model) ? model.priority : null;
+  setCacheEntry(CARD_ROTATION_KEY, rotation.state);
+}
+
+function nextRotationWakeup(rotation) {
+  if (!rotation) return null;
+  const times = Object.values(rotation.state.states)
+    .map((entry) => entry.restUntil)
+    .filter((restUntil) => restUntil && restUntil > rotation.now);
+  return times.length > 0 ? Math.min(...times) : null;
+}
+
 function buildHighValueKeywordPatterns(keywords) {
   const patterns = (keywords ?? [])
     .map((keyword) => {
@@ -2127,93 +2186,126 @@ function buildHighValueKeywordPatterns(keywords) {
   return patterns.length > 0 ? patterns : null;
 }
 
-// Finds the first event (searched over the full, wide-lookahead list)
-// whose title matches any high-value pattern — this is what lets it bypass
-// the normal event lookahead window entirely.
 function findHighValueEvent(events, patterns) {
   if (!patterns) return null;
   return events.find((event) => patterns.some((pattern) => pattern.test(event.title))) ?? null;
 }
 
-// Every render re-evaluates calendar, battery, weather, forecast, air
-// quality, and location, and picks the single most relevant thing to show:
-//   1. "severe-weather"   — an active NWS Severe/Extreme alert for this location
-//   2. "high-value-event" — a title-matched keyword event, any time within its own wider window
-//   3. "rain-incoming"    — rain/snow is about to start (15-minute nowcast)
-//   4. "event-arrival"    — physically at an event's location during its arrival window
-//   5. "event"            — a calendar event is starting within the lookahead window
-//   6. "commute"          — weekday-morning travel estimate to the Work address
-//   7. "geofence"         — the device is within range of a configured place
-//   8. "battery"          — battery is low and not charging
-//   9. "weather"          — precipitation is happening right now
-//  10. "air-quality"      — US AQI at/above the unhealthy threshold
-//  11. "uv"               — today's max UV index at/above the extreme threshold, daytime only
-//  12. "holiday"          — a recognized US holiday, today
-//  13. "birthdays"        — someone on the Contacts "Birthdays" calendar has one today
-//  14. "reminders"        — reminders due today or overdue (off by default)
-//  15. "steps"            — today's step count, fed in from a Shortcuts automation (off by default)
-//  16. "stocks"           — post-market-close ticker recap, for a limited window
-//  17. "temp-swing"       — evening heads-up that tomorrow's high swings hard from today's
-//  18. "default"          — time-aware greeting, date, and current weather
-//
-// event-arrival ranks below high-value-event/rain-incoming (a real weather
-// emergency or a keyword match elsewhere still wins) but above the plain
-// "event" countdown — once you've actually arrived, a countdown to the
-// same event is redundant, so arrival should win over it. Commute outranks
-// geofence because on a weekday morning you're usually *at* home — the
-// "Near Home" card would otherwise mask the commute for the whole window.
-// Health-adjacent heads-ups (AQI, UV) sit just under live weather; the
-// rare-and-personal ones (holiday, birthdays) above the routine recaps.
-async function buildWidgetModel(settings, weather, collectSecondary = false, excludedPriorities = null) {
-  const [events, forecast, stockQuotes, severeAlerts, contactBirthdays, dueReminders, airQuality] = await Promise.all([
+// Same calendar day as `now`, in local time.
+function startsToday(date, now = new Date()) {
+  return (
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate()
+  );
+}
+
+// The one filter every event has to pass before it can occupy the widget.
+function isShowableEvent(event, settings, now = new Date()) {
+  return !settings.behavior.sameDayEventsOnly || startsToday(event.startDate, now);
+}
+
+const AMBIENT_CARD_HOURS = {
+  sleep: [MORNING_START_HOUR, 12],
+  steps: [11, 24],
+  activity: [11, 24],
+  // An umbrella heads-up is only worth anything before you've left for the day.
+  "rain-later": [MORNING_START_HOUR, 12],
+};
+
+const LEAVE_BY_MAX_HORIZON_MINUTES = 180;
+const LEAVE_BY_MAX_TRAVEL_MINUTES = 180;
+const LEAVE_BY_NAME_ONLY_MAX_METERS = 50000;
+
+function isVirtualLocation(location) {
+  return /https?:|www\.|\bzoom\b|\bteams\b|meet\.google|google meet|\bwebex\b|facetime|\bonline\b|\bvirtual\b|\bphone call\b|\bcall\b/i.test(String(location || ""));
+}
+
+// An address-like location: a street number or zip, a comma, or a second line.
+function looksLikeAddress(location) {
+  return /\d|,|\n/.test(String(location || "").trim());
+}
+const RAIN_LATER_MIN_LEAD_MINUTES = 90;
+
+function isAmbientCardHour(key, date = new Date()) {
+  const window = AMBIENT_CARD_HOURS[key];
+  if (!window) return true;
+  const hour = date.getHours();
+  return hour >= window[0] && hour < window[1];
+}
+
+let weatherExtrasPromise = null;
+function fetchWeatherExtras(settings, coordSource) {
+  if (!weatherExtrasPromise) {
+    weatherExtrasPromise = Promise.resolve(coordSource)
+      .catch(() => null)
+      .then((c) => {
+        const lat = c?.lat ?? c?.latitude;
+        const lon = c?.lon ?? c?.longitude;
+        const shim = Number.isFinite(lat) && Number.isFinite(lon) ? { coord: { lat, lon } } : null;
+        return Promise.all([
+          fetchForecast(settings, shim),
+          fetchSevereWeatherAlerts(settings, shim),
+          fetchAirQuality(settings, shim),
+        ]);
+      });
+  }
+  return weatherExtrasPromise;
+}
+
+function usesPlaces(settings) {
+  return settings.location.geofenceEnabled || settings.behavior.travelEstimateEnabled || settings.behavior.leaveByAlertEnabled;
+}
+
+async function buildWidgetModel(settings, weather, collectSecondary = false, excludedPriorities = null, forLockScreen = false) {
+  const weatherExtrasReady = fetchWeatherExtras(settings, weather?.coord ?? null);
+  const stockQuotesReady = fetchStockQuotesForRecap(settings);
+  const [events, contactBirthdays, dueReminders, todaySchedule] = await Promise.all([
     fetchUpcomingEvents(settings),
-    fetchForecast(settings, weather),
-    fetchStockQuotesForRecap(settings),
-    fetchSevereWeatherAlerts(settings, weather),
     fetchTodaysBirthdays(settings),
     fetchDueReminders(settings),
-    fetchAirQuality(settings, weather),
+    settings.behavior.layout !== "classic" || settings.behavior.conflictAlertEnabled
+      ? fetchTodaySchedule(settings)
+      : Promise.resolve([]),
   ]);
 
   const battery = { level: Device.batteryLevel(), isCharging: Device.isCharging() };
 
-  // Calendar.between() returns events that *overlap* [now, lookahead] — so
-  // a long block that already started (an all-morning "Work" shift, say)
-  // stays in `events` for its entire duration, with a startDate in the
-  // past. Without this filter, that event would keep winning "next event"
-  // forever (sorted first by startDate) and its countdown would just tick
-  // upward as elapsed time instead of the widget ever moving on. Only
-  // arrivalCandidates below deliberately keeps using the unfiltered
-  // `events` — arrival detection specifically wants events that may have
-  // just started, within their own linger window.
   const now = Date.now();
   const futureEvents = events.filter((event) => event.startDate.getTime() > now);
 
-  // `events` covers the wider of the two lookahead windows (see
-  // fetchUpcomingEvents), so the normal "event" priority still needs to
-  // filter back down to its own, typically-shorter window.
   const normalHorizon = new Date(now + settings.behavior.eventLookaheadHours * 3600000);
-  const standardEvents = futureEvents.filter((event) => event.startDate <= normalHorizon);
+  const standardEvents = futureEvents.filter(
+    (event) => event.startDate <= normalHorizon && isShowableEvent(event, settings)
+  );
   const nextEvent = standardEvents[0] ?? null;
 
   const keywordPatterns = buildHighValueKeywordPatterns(settings.behavior.highValueKeywords);
   const highValueEvent = settings.behavior.highValueEventAlertEnabled
     ? findHighValueEvent(futureEvents, keywordPatterns)
     : null;
+  const highValueEventIsDue =
+    highValueEvent != null &&
+    highValueEvent.startDate.getTime() - now <= settings.behavior.highValueDisplayHours * 3600000 &&
+    isShowableEvent(highValueEvent, settings);
 
-  // Geofence, event-arrival, the travel estimate, and the morning commute
-  // all need the device's current location — fetched at most once per
-  // render, and only if one of them could actually apply.
-  const arrivalCandidates = events.filter((event) => event.location && isWithinArrivalWindow(event, settings));
+  const arrivalCandidates = events.filter((event) => usesPlaces(settings) && event.location && isWithinArrivalWindow(event, settings));
   const featuredEventForTravel = highValueEvent ?? nextEvent;
-  // Only worth the extra calendar check when the commute could otherwise
-  // apply at all — a Tuesday afternoon shouldn't pay for it just because a
-  // work-schedule calendar happens to be configured.
-  const couldBeCommuteMorning = settings.behavior.commuteEstimateEnabled && isWeekdayMorning() && Boolean(settings.location.workAddress);
+  const couldBeCommuteMorning =
+    settings.behavior.commuteEstimateEnabled &&
+    !isCommuteSkippedToday() &&
+    isCommuteMorning(settings) &&
+    Boolean(settings.location.workAddress);
   const isWorkDay = couldBeCommuteMorning ? await isWorkDayToday(settings) : true;
+  const couldBeLeaveBy =
+    settings.behavior.leaveByAlertEnabled &&
+    Boolean(featuredEventForTravel?.location) &&
+    !isVirtualLocation(featuredEventForTravel.location) &&
+    featuredEventForTravel.startDate.getTime() - now <= LEAVE_BY_MAX_HORIZON_MINUTES * 60000;
   const needsCurrentLocation =
     settings.location.geofenceEnabled ||
     arrivalCandidates.length > 0 ||
+    couldBeLeaveBy ||
     (settings.behavior.travelEstimateEnabled && Boolean(featuredEventForTravel?.location)) ||
     (couldBeCommuteMorning && isWorkDay);
   const currentLocation = needsCurrentLocation ? await getCurrentLocationSafely() : null;
@@ -2224,12 +2316,38 @@ async function buildWidgetModel(settings, weather, collectSecondary = false, exc
     checkMorningCommute(settings, currentLocation, isWorkDay),
   ]);
 
-  // Where the device is right now, as context — feeds Smart Priorities'
-  // place-aware cells whether or not the place card itself is shown, and
-  // reads through to the presence cache so context survives the card's
-  // linger window expiring.
   const placeLabel = geofence?.label ?? getCacheEntry(GEOFENCE_PRESENCE_KEY)?.data?.place ?? null;
   const placeKey = routinePlaceKey(placeLabel);
+
+  const eveningCommute = await checkEveningCommute(settings, currentLocation, placeLabel);
+  const conflict = settings.behavior.conflictAlertEnabled ? findScheduleConflict(todaySchedule) : null;
+
+  const leaveByTravel = couldBeLeaveBy && !eventArrival
+    ? await computeTravelEstimate(featuredEventForTravel, currentLocation, settings)
+    : null;
+  let leaveBy = null;
+  const plausibleTrip =
+    leaveByTravel &&
+    leaveByTravel.minutes <= LEAVE_BY_MAX_TRAVEL_MINUTES &&
+    (looksLikeAddress(featuredEventForTravel.location) || leaveByTravel.distanceMeters <= LEAVE_BY_NAME_ONLY_MAX_METERS);
+  if (plausibleTrip && leaveByTravel.estimated !== true) {
+    const minutesUntilStart = (featuredEventForTravel.startDate.getTime() - now) / 60000;
+    const minutesUntilLeave = Math.round(
+      minutesUntilStart - leaveByTravel.minutes - settings.behavior.leaveByBufferMinutes
+    );
+    if (minutesUntilStart > 0 && minutesUntilLeave <= settings.behavior.leaveByLeadMinutes) {
+      leaveBy = { event: featuredEventForTravel, travelEstimate: leaveByTravel, minutesUntilLeave };
+    }
+  }
+
+  const [[forecast, severeAlerts, airQuality], stockQuotes] = await Promise.all([weatherExtrasReady, stockQuotesReady]);
+
+  const eventWeather = findEventWeather(standardEvents, forecast, settings);
+
+  const rainLater =
+    settings.behavior.rainLaterEnabled && isAmbientCardHour("rain-later")
+      ? findRainLaterToday(forecast?.hourlyRainChance, settings.behavior.rainLaterThresholdPercent, RAIN_LATER_MIN_LEAD_MINUTES)
+      : null;
 
   const isBatteryLow =
     !battery.isCharging && battery.level >= 0 && battery.level <= settings.behavior.lowBatteryThreshold;
@@ -2242,14 +2360,10 @@ async function buildWidgetModel(settings, weather, collectSecondary = false, exc
   const shortcutActivity = readShortcutActivity(settings);
   const shortcutNowPlaying = readShortcutNowPlaying(settings);
 
-  // Daily history for streaks/trends — records whenever the data exists,
-  // independent of Smart Priorities.
   if (shortcutSteps != null) recordStatHistory("steps", shortcutSteps);
   if (shortcutSleep != null) recordStatHistory("sleep", shortcutSleep);
   if (shortcutActivity?.exerciseMinutes != null) recordStatHistory("exerciseMinutes", shortcutActivity.exerciseMinutes);
 
-  // Smart Priorities observation — presence only, from locals already
-  // computed above, so learning costs one cache write and nothing else.
   if (settings.behavior.smartPrioritiesEnabled) {
     recordRoutineObservation({
       steps: shortcutSteps != null,
@@ -2262,8 +2376,6 @@ async function buildWidgetModel(settings, weather, collectSecondary = false, exc
   const shortcutMessage = readShortcutCustomMessage(settings);
   const hour = new Date().getHours();
 
-  // Morning briefing: today's high, folded into the default view's
-  // temperature pill (not its own state — it enriches, not interrupts).
   const todayHighText =
     settings.behavior.morningBriefingEnabled && forecast && hour >= MORNING_START_HOUR && hour < 12
       ? `↑${Math.round(forecast.todayHigh)}°`
@@ -2278,13 +2390,18 @@ async function buildWidgetModel(settings, weather, collectSecondary = false, exc
       ? { delta: swing, tomorrowHigh: forecast.tomorrowHigh, todayHigh: forecast.todayHigh }
       : null;
 
-  // UV only matters while there's meaningful sun left in the day.
+  const uvNow = currentUvIndex(forecast) ?? forecast?.uvMaxToday ?? null;
+  const uvPeak = uvPeakAhead(forecast);
   const uvToday =
-    settings.behavior.uvAlertEnabled && forecast?.uvMaxToday != null &&
-    hour >= MORNING_START_HOUR && hour < 16 &&
-    forecast.uvMaxToday >= settings.behavior.uvAlertThreshold
-      ? Math.round(forecast.uvMaxToday)
+    settings.behavior.uvAlertEnabled && uvNow != null &&
+    hour >= 9 && hour < 16 &&
+    uvNow >= settings.behavior.uvAlertThreshold
+      ? Math.round(uvNow)
       : null;
+
+  const sunsetMinutes = settings.behavior.sunsetAlertEnabled
+    ? minutesUntilSunset(weather, settings.behavior.sunsetLeadMinutes)
+    : null;
 
   const badAir =
     settings.behavior.aqiAlertEnabled && Number.isFinite(airQuality) &&
@@ -2292,14 +2409,10 @@ async function buildWidgetModel(settings, weather, collectSecondary = false, exc
       ? Math.round(airQuality)
       : null;
 
-  // A brand-new alert takes over the whole widget for severeAlertProminentMinutes;
-  // after that, it demotes to ambientAlert — a small note attached to
-  // whatever priority the rest of this cascade decides on, rather than
-  // continuing to block the widget for a Watch that can run for hours.
   let ambientAlert = null;
   if (severeAlerts && severeAlerts.length > 0) {
     const alert = severeAlerts[0];
-    const firstSeenAt = trackAlertFirstSeen(alert.id ?? alert.event);
+    const firstSeenAt = trackAlertFirstSeen(alert, severeAlerts);
     const prominentWindowMs = settings.weather.severeAlertProminentMinutes * 60000;
     if (Date.now() - firstSeenAt < prominentWindowMs) {
       return { priority: "severe-weather", weather, alert, events: standardEvents };
@@ -2307,13 +2420,10 @@ async function buildWidgetModel(settings, weather, collectSecondary = false, exc
     ambientAlert = alert.event ?? "Weather Alert";
   }
 
-  // One candidate per state: returns a model when the state applies right
-  // now, or null to let the cascade move on. Checked in the user's chosen
-  // order (Settings > Priorities), first match wins — this is what makes
-  // the order reorderable without duplicating any of the checks.
   const priorityCandidates = {
+    "leave-by": () => (leaveBy ? { priority: "leave-by", weather, ...leaveBy, events: standardEvents } : null),
     "high-value-event": async () => {
-      if (!highValueEvent) return null;
+      if (!highValueEvent || !highValueEventIsDue) return null;
       const travelEstimate = settings.behavior.travelEstimateEnabled
         ? await computeTravelEstimate(highValueEvent, currentLocation, settings)
         : null;
@@ -2330,78 +2440,76 @@ async function buildWidgetModel(settings, weather, collectSecondary = false, exc
     },
     "custom-message": () => (shortcutMessage ? { priority: "custom-message", weather, message: shortcutMessage, events: standardEvents } : null),
     commute: () => (commute ? { priority: "commute", weather, commute, events: standardEvents } : null),
-    // In the default "context" mode, knowing you're at home isn't news —
-    // the place feeds the smart logic instead of claiming the card. The
-    // visible "At Home/Work" card is the opt-in (Places > Place Card).
+    "commute-home": () => (eveningCommute ? { priority: "commute-home", weather, commute: eveningCommute, events: standardEvents } : null),
+    conflict: () => (conflict ? { priority: "conflict", weather, conflict, events: standardEvents } : null),
+    "event-weather": () => (eventWeather ? { priority: "event-weather", weather, eventWeather, event: eventWeather.event, events: standardEvents } : null),
     geofence: () => (geofence && settings.location.placeCardMode === "show" ? { priority: "geofence", weather, geofence, events: standardEvents } : null),
     battery: () => (isBatteryLow && settings.behavior.batteryAlertEnabled ? { priority: "battery", weather, battery, events: standardEvents } : null),
     weather: () => (isPrecipitationImminent(weather) && settings.behavior.weatherAlertEnabled ? { priority: "weather", weather, events: standardEvents } : null),
+    sunset: () => (sunsetMinutes != null ? { priority: "sunset", weather, sunsetMinutes, events: standardEvents } : null),
+    "rain-later": () => (rainLater ? { priority: "rain-later", weather, rainLater, events: standardEvents } : null),
     "air-quality": () => (badAir != null ? { priority: "air-quality", weather, aqi: badAir, events: standardEvents } : null),
-    uv: () => (uvToday != null ? { priority: "uv", weather, uvIndex: uvToday, events: standardEvents } : null),
-    // Birthdays and holidays are true all day, which means without a
-    // window they'd hold the widget hostage from midnight to midnight and
-    // nothing else would ever get a turn. They lead in the morning (when
-    // the reminder is actually actionable) and then step aside.
+    uv: () => (uvToday != null ? { priority: "uv", weather, uvIndex: uvToday, uvPeak, events: standardEvents } : null),
     holiday: () => (holiday && isAllDayCardWindow(settings) ? { priority: "holiday", weather, holiday, events: standardEvents } : null),
     birthdays: () => (contactBirthdays.length > 0 && isAllDayCardWindow(settings) ? { priority: "birthdays", weather, contactBirthdays, events: standardEvents } : null),
     reminders: () => (dueReminders.length > 0 ? { priority: "reminders", weather, dueReminders, events: standardEvents } : null),
-    steps: () => (shortcutSteps != null ? { priority: "steps", weather, steps: shortcutSteps, events: standardEvents } : null),
-    sleep: () => (shortcutSleep != null ? { priority: "sleep", weather, hours: shortcutSleep, events: standardEvents } : null),
+    steps: () => (shortcutSteps != null && isAmbientCardHour("steps") ? { priority: "steps", weather, steps: shortcutSteps, events: standardEvents } : null),
+    sleep: () => (shortcutSleep != null && isAmbientCardHour("sleep") ? { priority: "sleep", weather, hours: shortcutSleep, events: standardEvents } : null),
     activity: () => {
-      // handleActivity (Live Context Bridge.js) already requires at least
-      // one field to be non-null before writing the cache entry — this
-      // re-checks it defensively so a hand-edited/corrupted cache file
-      // can't produce an "activity" state with nothing in it to render.
       const hasActivityData = shortcutActivity && (
         shortcutActivity.exerciseMinutes != null ||
         shortcutActivity.standHours != null ||
         shortcutActivity.activeCalories != null
       );
-      return hasActivityData ? { priority: "activity", weather, activity: shortcutActivity, events: standardEvents } : null;
+      return hasActivityData && isAmbientCardHour("activity") ? { priority: "activity", weather, activity: shortcutActivity, events: standardEvents } : null;
     },
     stocks: () => (stockQuotes && stockQuotes.length > 0 ? { priority: "stocks", weather, stockQuotes, events: standardEvents } : null),
     "temp-swing": () => (tempSwing ? { priority: "temp-swing", weather, tempSwing, events: standardEvents } : null),
     "now-playing": () => (shortcutNowPlaying ? { priority: "now-playing", weather, nowPlaying: shortcutNowPlaying, events: standardEvents } : null),
   };
 
-  // First match wins as the primary card; with `collectSecondary` the next
-  // two matches ride along as model.secondaryCards for the chip row under
-  // the main content (see addSecondaryCardChips) — the real At a Glance
-  // shows a primary card plus small chips, not one thing at a time. Capped
-  // at two runners-up so evaluating them stays cheap; the default greeting
-  // is a fallback, never a chip.
-  async function pickPriority() {
-    // A pinned widget shows its one state whenever that state has data —
-    // no chips, no competition. When it doesn't (no steps yet today, say),
-    // the normal cascade takes over rather than showing an empty card.
+  async function pickPriority(rotation) {
     const pinned = settings.behavior.pinnedState;
     if (pinned && priorityCandidates[pinned]) {
       const candidate = await priorityCandidates[pinned]();
       if (candidate) {
         candidate.secondaryCards = [];
+        candidate.isPinned = true;
         return candidate;
       }
     }
 
     const candidates = [];
+    let primaryIndex = -1;
+    const dismissed = dismissedCardKeys();
     const order = applySmartPriorities(normalizePriorityOrder(settings.behavior.priorityOrder), settings, placeKey);
     for (const key of order) {
-      // Lock Screen teamwork: states another accessory widget is already
-      // showing get skipped here — the default greeting/weather fallback
-      // below is never excluded, so a widget always has something to show.
       if (excludedPriorities?.has(key)) continue;
+      if (dismissed.has(key)) continue;
       const candidate = await priorityCandidates[key]?.();
-      if (candidate) {
-        candidates.push(candidate);
-        if (!collectSecondary || candidates.length >= 3) break;
-      }
+      if (!candidate) continue;
+      candidates.push(candidate);
+      if (primaryIndex < 0 && !rotation?.resting.has(key)) primaryIndex = candidates.length - 1;
+      if (primaryIndex >= 0 && (!collectSecondary || candidates.length >= primaryIndex + (forLockScreen ? 5 : 3))) break;
     }
-    const model = candidates[0] ?? { priority: "default", weather, todayHighText, events: standardEvents };
-    model.secondaryCards = candidates.slice(1);
+
+    const model = candidates[primaryIndex] ?? { priority: "default", weather, todayHighText, events: standardEvents };
+    model.secondaryCards = collectSecondary
+      ? candidates.filter((_, index) => index !== primaryIndex).slice(0, forLockScreen ? 4 : 2)
+      : [];
     return model;
   }
 
-  const model = await pickPriority();
+  const rotation = forLockScreen ? null : beginCardRotation(settings);
+  const model = await pickPriority(rotation);
+  if (forLockScreen) model.upcomingShift = await fetchUpcomingShift(settings);
+  model.todaySchedule = todaySchedule;
+  model.forecast = forecast;
+  model.forecastNext = forecast?.nextHours ?? null;  // the iPhone Duo's hourly strip
+  model.rainNext = (forecast?.minutely15 ?? []).filter((bucket) => bucket.time >= Date.now() - 15 * 60000).slice(0, 8);
+  model.activityToday = shortcutActivity;            // the iPhone Duo's rings row
+  finishCardRotation(rotation, model);
+  model.rotationWakeup = nextRotationWakeup(rotation);
   return ambientAlert ? { ...model, ambientAlert } : model;
 }
 
@@ -2410,11 +2518,6 @@ function isPrecipitationImminent(weather) {
   return ["Thunderstorm", "Drizzle", "Rain", "Snow"].includes(condition);
 }
 
-// Minutes until rain/snow starts, or null if nothing's imminent within the
-// lookahead window. Works on Open-Meteo's 15-minute buckets (each entry
-// covers [time, time+15m)), so the answer is quantized to that resolution.
-// Already-raining-now is intentionally excluded — that's what the
-// "weather" priority is for; this is only for rain that hasn't started yet.
 function findImminentRainMinutes(minutely15, lookaheadMinutes) {
   if (!minutely15 || minutely15.length === 0) return null;
   const now = Date.now();
@@ -2423,9 +2526,113 @@ function findImminentRainMinutes(minutely15, lookaheadMinutes) {
     if (bucket.precipitation <= 0) continue;
     const bucketEnd = bucket.time + 15 * 60000;
     if (bucketEnd <= now) continue; // already over
-    if (bucket.time <= now) return null; // raining right now — "weather" state's job
+    if (bucket.time <= now) return null; // raining right now
     const minutesUntil = Math.round((bucket.time - now) / 60000);
     return minutesUntil <= lookaheadMinutes ? minutesUntil : null;
+  }
+  return null;
+}
+
+function findRainLaterToday(hourlyRainChance, thresholdPercent, skipWithinMinutes) {
+  if (!hourlyRainChance || hourlyRainChance.length === 0) return null;
+  const now = Date.now();
+  const earliest = now + skipWithinMinutes * 60000;
+
+  for (const entry of hourlyRainChance) {
+    if (entry.time < earliest) continue;
+    if (entry.chance >= thresholdPercent) return { chance: entry.chance, time: entry.time };
+  }
+  return null;
+}
+
+function currentUvIndex(forecast) {
+  const series = forecast?.hourlyUv;
+  if (!series || series.length === 0) return null;
+
+  const now = Date.now();
+  let current = null;
+  for (const entry of series) {
+    // Each bucket covers one hour.
+    if (entry.time <= now && now < entry.time + 3600000) current = entry.uv;
+  }
+  return current;
+}
+
+function uvPeakAhead(forecast) {
+  const series = forecast?.hourlyUv;
+  if (!series || series.length === 0) return null;
+
+  const now = Date.now();
+  let peak = null;
+  for (const entry of series) {
+    if (entry.time + 3600000 <= now) continue; // already over
+    if (!peak || entry.uv > peak.uv) peak = { uv: entry.uv, time: entry.time };
+  }
+  return peak;
+}
+
+// What the UV card says on its second line.
+function describeUvTrend(uvNow, peak, settings) {
+  if (!peak) return "Wear sunscreen";
+
+  const withinPeakHour = Math.abs(peak.time - Date.now()) < 3600000;
+  if (withinPeakHour || Math.round(peak.uv) <= Math.round(uvNow)) {
+    return `Peaking now · easing after ${formatClockTime(new Date(peak.time + 3600000), settings)}`;
+  }
+  return `Climbing to ${Math.round(peak.uv)} by ${formatClockTime(new Date(peak.time), settings)}`;
+}
+
+// Minutes until sunset, or null once it has passed / is too far off to care about.
+function minutesUntilSunset(weather, leadMinutes) {
+  const times = getSunTimes(weather);
+  if (!times) return null;
+
+  const minutes = (times.sunset.getTime() - Date.now()) / 60000;
+  if (minutes <= 0 || minutes > leadMinutes) return null;
+  return Math.round(minutes);
+}
+
+function describeSunset(minutes, weather, settings) {
+  const at = getSunTimes(weather);
+  const clock = at ? formatClockTime(at.sunset, settings) : null;
+  if (minutes <= 10) return clock ? `Going down at ${clock}` : "Going down now";
+  if (minutes <= 60) return clock ? `Golden hour · ${clock}` : "Golden hour";
+  return clock ? `Sets at ${clock}` : "Light fading";
+}
+
+const WEATHER_STALE_MINUTES = 90;
+
+// " · 2h old" when the reading is stale, "" otherwise.
+function weatherStaleSuffix(weather) {
+  const fetchedAt = Number(weather?.fetchedAt);
+  if (!Number.isFinite(fetchedAt) || fetchedAt <= 0) return "";
+  const minutes = (Date.now() - fetchedAt) / 60000;
+  if (minutes < WEATHER_STALE_MINUTES) return "";
+  return minutes < 120 ? ` · ${Math.round(minutes)}m old` : ` · ${Math.floor(minutes / 60)}h old`;
+}
+
+// The hourly forecast for a given moment.
+function hourAt(series, ms) {
+  return (series ?? []).find((entry) => entry.time <= ms && ms < entry.time + 3600000)
+    ?? (series ?? []).find((entry) => Math.abs(entry.time - ms) < 3600000)
+    ?? null;
+}
+
+// Forecast for the hour of today's next event worth warning about.
+const EVENT_HEAT_THRESHOLD = { imperial: 95, metric: 35 };
+
+function findEventWeather(events, forecast, settings) {
+  if (!settings.behavior.eventWeatherEnabled || !forecast) return null;
+  const hot = EVENT_HEAT_THRESHOLD[settings.weather.units] ?? EVENT_HEAT_THRESHOLD.metric;
+  for (const event of events ?? []) {
+    if (!event.location) continue;
+    const at = event.startDate.getTime();
+    const rain = hourAt(forecast.hourlyRainChance, at);
+    if (rain && rain.chance >= settings.behavior.rainLaterThresholdPercent) {
+      return { event, kind: "rain", chance: Math.round(rain.chance) };
+    }
+    const temp = hourAt(forecast.hourlyTemp, at);
+    if (temp && temp.temp >= hot) return { event, kind: "heat", temp: Math.round(temp.temp) };
   }
   return null;
 }
@@ -2440,23 +2647,31 @@ function clamp(value, min, max) {
   return Math.min(Math.max(value, min), max);
 }
 
-// Tells iOS when it's worth asking for a fresh render. Refreshes are a
-// budget iOS grants sparingly, so this only asks for what each state
-// actually needs: a tight cadence to keep an event countdown accurate, a
-// moderate one while something time-sensitive (battery/rain) is showing,
-// and otherwise just often enough to pick up the next weather cache cycle.
+// Tells iOS when it's worth asking for a fresh render.
 function computeRefreshDate(model, settings) {
   const now = Date.now();
+  const stateRefresh = refreshDateForState(model, settings, now);
+  const swap = nextBackgroundSwap(settings, model.weather, now);
+  const windDown = nextWindDownStart(settings, model.weather, now);
+  return new Date(Math.min(stateRefresh.getTime(), model.rotationWakeup || Infinity, swap > now ? swap : Infinity, windDown));
+}
 
+function nextWindDownStart(settings, weather, now) {
+  if (!settings.behavior.windDownEnabled) return Infinity;
+  const sunset = settings.behavior.windDownUseSunset ? getSunTimes(weather)?.sunset : null;
+  const start = new Date(now);
+  start.setHours(sunset ? sunset.getHours() : settings.behavior.windDownStartHour, 0, 0, 0);
+  if (start.getTime() <= now) start.setDate(start.getDate() + 1);
+  return start.getTime();
+}
+
+function refreshDateForState(model, settings, now) {
   switch (model.priority) {
     case "rain-incoming": {
       const rainStart = now + model.minutesUntilRain * 60000;
       const nextTick = now + MIN_REFRESH_MINUTES * 60000;
       return rainStart < nextTick ? new Date(rainStart) : new Date(nextTick);
     }
-    // A high-value event can be days out, so refreshing every
-    // MIN_REFRESH_MINUTES the whole time would waste refresh budget for no
-    // reason — only tighten to that cadence once it's getting close.
     case "high-value-event": {
       const minutesUntilStart = (model.event.startDate - now) / 60000;
       const cadenceMinutes = minutesUntilStart > MAX_REFRESH_MINUTES ? MAX_REFRESH_MINUTES : MIN_REFRESH_MINUTES;
@@ -2467,15 +2682,16 @@ function computeRefreshDate(model, settings) {
       const nextTick = now + MIN_REFRESH_MINUTES * 60000;
       return model.event.startDate < nextTick ? model.event.startDate : new Date(nextTick);
     }
-    // Refresh right as the arrival window closes, so the widget promptly
-    // falls back to the plain "event" (or whatever's next) state.
+    case "leave-by": {
+      const leaveAt = now + model.minutesUntilLeave * 60000;
+      const nextTick = now + MIN_REFRESH_MINUTES * 60000;
+      return leaveAt > now && leaveAt < nextTick ? new Date(leaveAt) : new Date(nextTick);
+    }
     case "event-arrival": {
       const windowEnd = model.event.startDate.getTime() + settings.behavior.arrivalMessageLingerMinutes * 60000;
       const nextTick = now + MIN_REFRESH_MINUTES * 60000;
       return windowEnd < nextTick ? new Date(windowEnd) : new Date(nextTick);
     }
-    // Refresh right as the recap window ends, so the widget flips back to
-    // its normal content promptly instead of lingering up to a full cycle.
     case "stocks": {
       const since = minutesSinceMarketClose() ?? settings.stocks.displayMinutes;
       const minutesLeft = Math.max(settings.stocks.displayMinutes - since, 1);
@@ -2483,18 +2699,27 @@ function computeRefreshDate(model, settings) {
       const nextTick = now + MIN_REFRESH_MINUTES * 60000;
       return windowEnd < nextTick ? new Date(windowEnd) : new Date(nextTick);
     }
+    case "sunset": {
+      const sunsetAt = now + model.sunsetMinutes * 60000;
+      const nextTick = now + MIN_REFRESH_MINUTES * 60000;
+      return new Date(sunsetAt > now && sunsetAt < nextTick ? sunsetAt : nextTick);
+    }
+    case "uv": {
+      const topOfNextHour = new Date(now).setMinutes(60, 0, 0);
+      return new Date(clamp(topOfNextHour, now + MIN_REFRESH_MINUTES * 60000, now + MAX_REFRESH_MINUTES * 60000));
+    }
+    case "conflict": {
+      const startsAt = model.conflict.at.getTime();
+      const nextTick = now + MAX_REFRESH_MINUTES * 60000;
+      return new Date(startsAt > now && startsAt < nextTick ? Math.max(startsAt, now + MIN_REFRESH_MINUTES * 60000) : nextTick);
+    }
     case "severe-weather":
     case "battery":
     case "weather":
     case "geofence":
     case "commute":
+    case "commute-home":
       return new Date(now + MIN_REFRESH_MINUTES * 60000);
-    // Holiday, birthdays, reminders, steps, sleep, activity, now-playing,
-    // a custom Shortcuts message, AQI, UV, and the temp-swing heads-up are
-    // all hour-scale (or, for now-playing/custom-message, simply not worth
-    // burning extra refresh budget on — there's no way to force an early
-    // refresh anyway, see MARK: - Shortcuts Bridge) — the normal
-    // weather-cache cadence in `default` below is plenty for all of them.
     default: {
       const minutes = clamp(settings.weather.cacheLimitMinutes, MIN_REFRESH_MINUTES, MAX_REFRESH_MINUTES);
       return new Date(now + minutes * 60000);
@@ -2513,9 +2738,6 @@ function getGreeting(date = new Date()) {
   return "Good night";
 }
 
-// The one-word form used by the small widget's tight layout — "Night",
-// "Morning", etc. Same hour boundaries as getGreeting, just without room
-// for "Good ".
 function getShortGreeting(date = new Date()) {
   const hour = date.getHours();
   if (hour < 5) return "Night";
@@ -2535,19 +2757,12 @@ function ordinalSuffix(day) {
   }
 }
 
-// A short, plain-text date for the small widget's tight 3-line layout —
-// "Jul 11th". English-only ordinal suffix by design (small trades full
-// localization for reliably fitting three lines); formatDate/
-// formatDatePills elsewhere stay the locale-aware versions used everywhere
-// else in the widget.
 function formatShortOrdinalDate(settings, date = new Date()) {
   const month = new Intl.DateTimeFormat(settings.user.locale, { month: "short" }).format(date);
   const day = date.getDate();
   return `${month} ${day}${ordinalSuffix(day)}`;
 }
 
-// Checked against wall-clock month/day (not time), so it holds "all day"
-// regardless of getGreeting()'s morning/afternoon/evening logic above.
 function isBirthdayToday(settings, date = new Date()) {
   const birthday = settings.user.birthday;
   if (!birthday) return false;
@@ -2556,26 +2771,13 @@ function isBirthdayToday(settings, date = new Date()) {
   return date.getMonth() + 1 === month && date.getDate() === day;
 }
 
-function formatDate(settings, date = new Date()) {
-  return new Intl.DateTimeFormat(settings.user.locale, {
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-  }).format(date);
-}
-
-// A compact month-abbreviation + day-number pair for the two-pill date
-// badge (e.g. "JUL" / "10") — deliberately different from formatDate's
-// full "Friday, July 10", which is too long to fit a pill.
+// Month and day for the date badge.
 function formatDatePills(settings, date = new Date()) {
   const month = new Intl.DateTimeFormat(settings.user.locale, { month: "short" }).format(date).toUpperCase();
   const day = String(date.getDate());
   return { month, day };
 }
 
-// Same countdown math as formatCountdown below, minus the "In " prefix —
-// used when the value sits inside a pill and "In" is its own plain text
-// segment beside it.
 function formatCountdownValue(startDate) {
   const minutesUntil = Math.round((startDate - new Date()) / 60000);
   if (minutesUntil <= 1) return "Now";
@@ -2592,35 +2794,182 @@ function formatCountdownValue(startDate) {
   return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
 }
 
-// Adds a day-scale format on top of the original hours/minutes one — a
-// high-value event can be up to highValueLookaheadHours out (days), where
-// "In 71h 45m" reads far worse than "In 2d 23h".
 function formatCountdown(startDate) {
   const minutesUntil = Math.round((startDate - new Date()) / 60000);
   return minutesUntil <= 1 ? "Starting now" : `In ${formatCountdownValue(startDate)}`;
 }
 
-function formatRainCountdown(minutes) {
-  if (minutes <= 1) return "Rain starting now";
-  return `Rain starting in ${minutes} min${minutes === 1 ? "" : "s"}`;
+// MARK: - Live Dates & Gauges
+function isDateLike(value) {
+  return typeof value?.getTime === "function";
+}
+
+// Time left as text, like "6m" or "1h 49m".
+function staticCountdown(date) {
+  return Math.round((date - Date.now()) / 60000) <= 1 ? "1m" : formatCountdownValue(date);
+}
+
+function addTextOrLiveDate(container, value, live = false) {
+  if (!isDateLike(value)) return container.addText(String(value));
+  if (!live) return container.addText(staticCountdown(value));
+  const date = container.addDate(value);
+  date.applyRelativeStyle();
+  return date;
+}
+
+function minutesFromNow(minutes) {
+  return new Date(Date.now() + minutes * 60000);
+}
+
+// How far through a countdown we are, 0 to 1.
+function approachFraction(minutesLeft, windowMinutes) {
+  return clamp(1 - minutesLeft / windowMinutes, 0, 1);
+}
+
+const RING_COLORS = { move: new Color("#fa114f"), exercise: new Color("#a6ff00"), stand: new Color("#00f0ff") };
+
+function activityRings(activity, settings) {
+  if (!activity) return null;
+  const b = settings.behavior;
+  const ring = (value, goal, color, unit) => ({
+    fraction: value == null ? 0 : clamp(value / (goal || 1), 0, 1),
+    color,
+    label: value == null ? "-" : `${Math.round(value)} ${unit}`,
+    has: value != null,
+  });
+  const rings = [
+    ring(activity.activeCalories, activity.moveGoal ?? b.activityMoveGoal ?? 500, RING_COLORS.move, "cal"),
+    ring(activity.exerciseMinutes, activity.exerciseGoal ?? b.activityExerciseGoal ?? 30, RING_COLORS.exercise, "min"),
+    ring(activity.standHours, activity.standGoal ?? b.activityStandGoal ?? 12, RING_COLORS.stand, "hr"),
+  ];
+  return rings.some((r) => r.has) ? rings : null;
+}
+
+function addRingCluster(container, rings, size, thickness) {
+  if (typeof container.addProgress !== "function") return null;
+  let host = container, outer = null, diameter = size;
+  for (const r of rings) {
+    const ring = host.addProgress(r.fraction * 100, {
+      style: "circular",
+      progressColor: r.color,
+      trackColor: new Color(r.color.hex, 0.25),
+      thickness,
+    });
+    ring.size = new Size(diameter, diameter);
+    outer = outer ?? ring;
+    host = ring;
+    diameter -= (thickness + 2) * 2;
+  }
+  return outer;
+}
+
+const RAIN_BLUE = new Color("#5ac8fa");
+
+function rainHasAny(buckets) {
+  return (buckets ?? []).some((bucket) => (bucket.precipitation ?? 0) > 0);
+}
+
+function addRainChart(container, buckets, k, trackColor) {
+  const height = Math.round(14 * k), width = Math.max(4, Math.round(6 * k)), gap = Math.max(2, Math.round(3 * k));
+  return addAlignedRow(container, (row) => {
+    const chart = row.addStack();
+    chart.bottomAlignContent();
+    chart.size = new Size(0, height);
+    buckets.slice(0, 8).forEach((bucket, i) => {
+      if (i > 0) chart.addSpacer(gap);
+      const mm = Math.max(0, bucket.precipitation ?? 0);
+      const bar = chart.addStack();
+      bar.size = new Size(width, mm > 0 ? Math.max(3, Math.round(height * Math.min(1, Math.sqrt(mm / 2.5)))) : 2);
+      bar.cornerRadius = width / 2;
+      bar.backgroundColor = mm > 0 ? RAIN_BLUE : trackColor;
+    });
+  });
+}
+
+// Today's due (and up to a week overdue) reminders for the large/Duo checklist, soonest first.
+async function fetchChecklist(limit) {
+  try {
+    const now = new Date();
+    const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7);
+    const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    const due = await Reminder.incompleteDueBetween(start, end);
+    // Tomorrow's all-day reminders are due exactly at midnight: not today's.
+    return due.filter((r) => r.dueDate && r.dueDate < end).sort((a, b) => a.dueDate - b.dueDate).slice(0, limit);
+  } catch (e) {
+    console.warn(`Couldn't read reminders for the checklist (${e.message}).`);
+    return [];
+  }
+}
+
+function addChecklistRows(widget, model, settings, style) {
+  const lead = model.priority === "reminders" ? model.dueReminders?.[0]?.identifier : null;
+  const items = (model.checklist ?? []).filter((r) => r.identifier !== lead);
+  if (!items.length) return;
+  widget.addSpacer(8);
+  for (const reminder of items) {
+    const row = addIconTextRow(widget, { glyph: "circle" }, reminder.title, style);
+    if (settings.behavior.widgetActionsEnabled !== false && typeof row?.setAction === "function") {
+      row.setAction(`Mark ${reminder.title} done`, { id: `reminder-done:${reminder.identifier}` });
+    }
+  }
+}
+
+// The rings with their values beside them, one line each in the ring's colour.
+function addRingsRow(container, rings, k, small) {
+  return addAlignedRow(container, (row) => {
+    addRingCluster(row, rings, Math.round((small ? 34 : 40) * k), Math.max(3, Math.round(4 * k)));
+    row.addSpacer(8);
+    const legend = row.addStack();
+    legend.layoutVertically();
+    for (const r of rings) {
+      const text = legend.addText(r.label);
+      text.font = Font.semiboldSystemFont(Math.round(11 * k));
+      text.textColor = r.color;
+      text.lineLimit = 1;
+    }
+  });
+}
+
+function ringImage(fraction) {
+  const size = 120, width = 11;
+  const ctx = new DrawContext();
+  ctx.size = new Size(size, size);
+  ctx.opaque = false;
+  ctx.respectScreenScale = true;
+  const inset = width / 2 + 2;
+  const radius = size / 2 - inset;
+  ctx.setLineWidth(width);
+  ctx.setStrokeColor(new Color("#ffffff", 0.25));
+  ctx.strokeEllipse(new Rect(inset, inset, size - inset * 2, size - inset * 2));
+
+  const filled = clamp(fraction, 0, 1);
+  if (filled > 0) {
+    const steps = Math.max(2, Math.ceil(filled * 96));
+    const points = [];
+    for (let i = 0; i <= steps; i++) {
+      const angle = -Math.PI / 2 + (i / steps) * filled * 2 * Math.PI;
+      points.push(new Point(size / 2 + radius * Math.cos(angle), size / 2 + radius * Math.sin(angle)));
+    }
+    const path = new Path();
+    path.addLines(points);
+    ctx.addPath(path);
+    ctx.setStrokeColor(Color.white());
+    ctx.strokePath();
+  }
+  return ctx.getImage();
 }
 
 function formatTemperature(weather, settings) {
   if (!weather?.main) return "--°";
-  const unitLetter = { imperial: "F", metric: "C", standard: "K" }[settings.weather.units] ?? "";
+  const unitLetter = { imperial: "F", metric: "C" }[settings.weather.units] ?? "";
   return `${Math.round(weather.main.temp)}°${unitLetter}`;
 }
 
-// Divergence at which "feels like" becomes the more useful number to show
-// (heat index / wind chill days). Scale-dependent: 8°F ≈ 4.5°C/K.
 function feelsLikeThreshold(settings) {
   return settings.weather.units === "imperial" ? 8 : 4.5;
 }
 
-// The text for every temperature pill. Normally the plain temperature;
-// switches to "Feels 97°F" when the feels-like diverges notably (the
-// number your skin actually cares about on those days). `todayHighText`
-// (morning briefing) appends the day's forecast high: "86°F ↑96°".
+// The text for every temperature pill.
 function temperaturePillText(weather, settings, todayHighText) {
   let text = formatTemperature(weather, settings);
   const feels = weather?.main?.feels_like;
@@ -2630,7 +2979,7 @@ function temperaturePillText(weather, settings, todayHighText) {
     Number.isFinite(feels) && Number.isFinite(actual) &&
     Math.abs(feels - actual) >= feelsLikeThreshold(settings)
   ) {
-    const unitLetter = { imperial: "F", metric: "C", standard: "K" }[settings.weather.units] ?? "";
+    const unitLetter = { imperial: "F", metric: "C" }[settings.weather.units] ?? "";
     text = `Feels ${Math.round(feels)}°${unitLetter}`;
   }
   return todayHighText ? `${text} ${todayHighText}` : text;
@@ -2642,9 +2991,12 @@ function describeWeather(weather) {
   return description.charAt(0).toUpperCase() + description.slice(1);
 }
 
-// Reuses the weather units setting (imperial vs. metric/standard) rather
-// than adding a separate distance-unit setting, since the two naturally
-// travel together.
+function shortWeather(weather) {
+  const main = weather?.weather?.[0]?.main;
+  return { Clouds: "Cloudy", Thunderstorm: "Storms", Mist: "Misty", Fog: "Foggy", Haze: "Hazy", Smoke: "Smoky", Dust: "Dusty", Sand: "Dusty", Ash: "Ash", Squall: "Windy" }[main]
+    ?? main ?? describeWeather(weather);
+}
+
 function formatDistance(meters, settings) {
   if (settings.weather.units === "imperial") {
     const feet = meters * 3.28084;
@@ -2664,8 +3016,6 @@ function formatWeatherDetail(weather, settings) {
   if (weather.main.humidity != null) parts.push(`${weather.main.humidity}% humidity`);
   if (windSpeed != null) parts.push(`${Math.round(windSpeed)} ${windUnit} wind`);
 
-  // Only surfaced in the few hours before sunset — always-on would make
-  // this row noisy for the other 20 hours of the day it's not relevant.
   const sunTimes = getSunTimes(weather);
   if (sunTimes) {
     const hoursUntilSunset = (sunTimes.sunset - Date.now()) / 3600000;
@@ -2707,44 +3057,30 @@ function batterySymbolName(level) {
 const PRIMARY_COLOR = Color.dynamic(Color.black(), Color.white());
 const SECONDARY_COLOR = Color.dynamic(new Color("#5f6368"), new Color("#9aa0a6"));
 
-// When a custom background image is active, text uses a fixed color
-// instead of the system light/dark dynamic — white + the per-glyph text
-// shadows read fine on most wallpapers, and "dark" is the escape hatch
-// for genuinely bright ones (Background Dimming is the stronger measure).
-// Only applies within the normal reactive rendering path (renderWidget);
-// the error state renders on its own fixed background regardless.
-//
-// Takes `hasBackgroundImage` — whether an image actually loaded — rather
-// than re-checking the enabled setting itself. If the setting is on but
-// the file is missing/unreadable, the widget silently falls back to its
-// default (dark) card, and forcing text based on the *setting* alone would
-// then render, say, dark text (because "Dark" was picked for an image
-// that isn't actually showing) on that default dark card — illegible.
 function resolvedPrimaryColor(settings, hasBackgroundImage) {
   if (!hasBackgroundImage) return PRIMARY_COLOR;
+  if (settings.behavior.backgroundImageTextColor === "auto") return Color.dynamic(new Color("#1c1c1e"), Color.white());
   return settings.behavior.backgroundImageTextColor === "dark" ? Color.black() : Color.white();
 }
 
+let seeThrough = false;
+const SEE_THROUGH_TEXT_SHADOW = { shadowColor: new Color("#000000", 0.6), shadowRadius: 3, shadowOffset: new Point(0, 1) };
+
 function resolvedSecondaryColor(settings, hasBackgroundImage) {
   if (!hasBackgroundImage) return SECONDARY_COLOR;
+  if (settings.behavior.backgroundImageTextColor === "auto") return Color.dynamic(new Color("#3c3c3c"), seeThrough ? Color.white() : new Color("#d0d0d0"));
+  if (seeThrough && settings.behavior.backgroundImageTextColor !== "dark") return Color.white();
   return settings.behavior.backgroundImageTextColor === "dark" ? new Color("#3c3c3c") : new Color("#d0d0d0");
 }
 
-// A soft shadow behind text sitting directly over a custom background image
-// gives it the same "reads regardless of what's behind it" resilience a
-// solid backing would, without needing to know what's actually behind any
-// given letter — useful since a background image's own brightness varies by
-// crop/blur style, and since iOS's own Home Screen appearance settings (a
-// "Liquid Glass"/tinted icon theme, for instance) can layer additional
-// translucency on top of the widget after this script has already rendered
-// it, which is outside anything Scriptable can see or control. Polarity
-// always opposes the text color it's paired with — a same-color shadow adds
-// nothing — so this mirrors resolvedPrimaryColor/resolvedSecondaryColor's
-// own light/dark branch exactly.
 const BACKGROUND_TEXT_SHADOW_ON_LIGHT = { shadowColor: new Color("#000000", 0.45), shadowRadius: 2, shadowOffset: new Point(0, 1) };
 const BACKGROUND_TEXT_SHADOW_ON_DARK = { shadowColor: new Color("#ffffff", 0.6), shadowRadius: 2, shadowOffset: new Point(0, 1) };
 
+const AUTO_TEXT_SHADOW = { shadowColor: Color.dynamic(new Color("#ffffff", 0.35), new Color("#000000", 0.6)), shadowRadius: 2, shadowOffset: new Point(0, 1) };
+
 function resolvedTextShadow(settings, hasBackgroundImage) {
+  if (hasBackgroundImage && settings.behavior.backgroundImageTextColor === "auto") return seeThrough || settings.behavior.backgroundImageTextShadowEnabled ? AUTO_TEXT_SHADOW : null;
+  if (hasBackgroundImage && seeThrough && settings.behavior.backgroundImageTextColor !== "dark") return SEE_THROUGH_TEXT_SHADOW;
   if (!hasBackgroundImage || !settings.behavior.backgroundImageTextShadowEnabled) return null;
   return settings.behavior.backgroundImageTextColor === "dark"
     ? BACKGROUND_TEXT_SHADOW_ON_DARK
@@ -2757,11 +3093,6 @@ function applyTextShadow(label, shadow) {
   label.shadowOffset = shadow.shadowOffset;
 }
 
-// Pill text/icon color — independent of resolvedPrimaryColor/
-// resolvedSecondaryColor above, since a pill's own fill (not the widget's
-// background image) is normally what it's read against. See
-// backgroundImagePillTextColor's own comment in DEFAULT_SETTINGS for why
-// this exists as its own setting rather than following backgroundImageTextColor.
 function resolvedPillTextColor(settings, hasBackgroundImage) {
   if (!hasBackgroundImage) return Color.white();
   return settings.behavior.backgroundImagePillTextColor === "dark" ? Color.black() : Color.white();
@@ -2774,10 +3105,6 @@ function resolvedPillTextShadow(settings, hasBackgroundImage) {
     : BACKGROUND_TEXT_SHADOW_ON_LIGHT;
 }
 
-// Base sizes are tuned for "medium"; small scales down and large scales up
-// so the same visual hierarchy holds at every widget size. The top line is
-// a full tier bigger and bold; the two rows beneath it share a smaller,
-// regular-weight size; a large-only "Coming up" list is smaller still.
 const FAMILY_FONT_SCALE = { small: 0.85, medium: 1, large: 1.15 };
 const BASE_PRIMARY_SIZE = 26;
 const BASE_SECONDARY_SIZE = 20;
@@ -2802,20 +3129,11 @@ function tertiaryStyle(family) {
   return { color: SECONDARY_COLOR, size, iconSize: Math.round(size * 0.9), font: Font.systemFont(size) };
 }
 
-// A smaller variant of a (non-bold) style — for rows that need to fit
-// more text than usual onto a single line. Reads `size` rather than
-// introspecting `style.font`: Font objects don't expose their point size
-// back to JS in Scriptable, which is why every style function above
-// carries a numeric `size` alongside the opaque `font` object.
 function scaledStyle(style, factor) {
   const size = Math.round(style.size * factor);
   return { ...style, size, iconSize: Math.round(style.iconSize * factor), font: Font.systemFont(size) };
 }
 
-// Every fixed (non-data-dependent) icon used anywhere in the widget, paired
-// with its emoji equivalent. Dynamic ones (weather condition, battery
-// level) have their own resolver functions below since they can't be a
-// flat lookup.
 const ICON_LIBRARY = {
   windDownMoon: { glyph: "moon.zzz.fill", emoji: "😴" },
   alarm: { glyph: "alarm.fill", emoji: "⏰" },
@@ -2837,8 +3155,13 @@ const ICON_LIBRARY = {
   holiday: { glyph: "sparkles", emoji: "🎉" },
   reminderDue: { glyph: "checkmark.circle.fill", emoji: "✅" },
   commute: { glyph: "car.fill", emoji: "🚗" },
+  commuteHome: { glyph: "house.fill", emoji: "🏠" },
+  conflict: { glyph: "calendar.badge.exclamationmark", emoji: "⚠️" },
+  leaveBy: { glyph: "timer", emoji: "🏃" },
+  umbrella: { glyph: "umbrella.fill", emoji: "☂️" },
   airQuality: { glyph: "aqi.medium", emoji: "😮‍💨" },
   uv: { glyph: "sun.max.fill", emoji: "🧴" },
+  sunset: { glyph: "sunset.fill", emoji: "🌇" },
   tempColder: { glyph: "thermometer.snowflake", emoji: "🥶" },
   tempWarmer: { glyph: "thermometer.sun.fill", emoji: "🥵" },
   tomorrow: { glyph: "calendar.badge.clock", emoji: "🌅" },
@@ -2846,14 +3169,10 @@ const ICON_LIBRARY = {
   sleep: { glyph: "bed.double.fill", emoji: "💤" },
   activity: { glyph: "figure.run.circle.fill", emoji: "🏃" },
   nowPlaying: { glyph: "music.note", emoji: "🎵" },
-  // The default/fallback for a custom Shortcuts message — used whenever
-  // the message didn't specify its own glyph, or specified one that turns
-  // out not to exist (see customMessageIcon).
   customMessage: { glyph: "bell.badge.fill", emoji: "📣" },
 };
 
-// Resolves a library key to whichever style the user has chosen. Returns an
-// icon descriptor — `{ glyph }` or `{ emoji }` — consumed by addIconTextRow.
+// Resolves a library key to whichever style the user has chosen.
 function icon(settings, key) {
   const entry = ICON_LIBRARY[key];
   return settings.behavior.iconStyle === "emoji" ? { emoji: entry.emoji } : { glyph: entry.glyph };
@@ -2881,73 +3200,28 @@ function weatherIcon(settings, weather) {
   return { glyph: weatherSymbolName(weather) };
 }
 
-// Emoji has no equivalent to the five-step battery.0/25/50/75/100 glyph
-// tier — but this row only ever renders while battery is already low, so a
-// single "empty battery" emoji is the semantically correct choice anyway.
 function batteryIcon(settings, level) {
   if (settings.behavior.iconStyle === "emoji") return { emoji: "🪫" };
   return { glyph: batterySymbolName(level) };
 }
 
-// The custom message's glyph is arbitrary Shortcut input, unlike every
-// other icon in this file (all fixed, trusted names) — SFSymbol.named()
-// returns null for an unknown name rather than throwing, but a null
-// symbol would still crash the render the moment something uses it.
-// Validating eagerly means a typo'd glyph falls back to the default icon
-// instead of losing the whole message to the widget's error state.
 function customMessageIcon(settings, message) {
   if (settings.behavior.iconStyle === "emoji") return icon(settings, "customMessage");
   if (message.glyph && SFSymbol.named(message.glyph)) return { glyph: message.glyph };
   return icon(settings, "customMessage");
 }
 
-// Set once per render, right at the top of createWidget, and read by
-// addAlignedRow below. addIconTextRow and addMixedRow are the only two
-// functions any state in this file uses to draw a row of content — routing
-// horizontal alignment through this one shared flag is far less invasive
-// than threading a settings/alignment parameter through their many call
-// sites individually, and it's safe because Scriptable only ever runs one
-// render per script invocation (no concurrent renders to interfere with
-// each other).
 let currentTextAlignment = "center";
 
-// A widget process gets a short, hard time budget from iOS; blow past it
-// and the whole render is killed with "Received timeout when running
-// script" — no error card, no partial content. A cold render can want a
-// dozen network round trips (weather, forecast, air quality, alerts,
-// stocks, geocoding per place, routing), so this is the ceiling that
-// keeps them from ever adding up to that. Set at the top of every render;
-// optional work checks it and quietly skips rather than risking the whole
-// widget. The essentials (cached data, calendar, battery) never consult it.
 const RENDER_BUDGET_MS = 11000;
 let renderDeadline = Number.POSITIVE_INFINITY;
 
-// True while there's still room for a request expected to take up to
-// `reserveMs`. Optional fetches pass their own timeout so a request that
-// couldn't finish in time is never started.
 function hasRenderBudget(reserveMs = 0) {
   return Date.now() + reserveMs < renderDeadline;
 }
 
-// Same reasoning and lifecycle as currentTextAlignment above — set once
-// per render, read by the pill primitives below rather than threaded
-// through every individual state's rendering case. "filled" is the classic
-// solid badge; "outlined" draws a colored border around white text with no
-// fill; "text" drops the badge entirely. The latter two exist because some
-// Home Screen icon styles (iOS 26's "Clear," confirmed by direct testing)
-// strip the color out of a pill's background fill, turning every filled
-// badge into an unreadable blank shape — a border and plain text have no
-// fill to strip.
 let currentPillStyle = "filled";
 
-// Wraps `buildContent(row)` in an outer stack with spacers placed
-// according to currentTextAlignment: both sides (centered, the original
-// and still-default behavior), just the trailing side (left — content
-// hugs the leading edge, remaining space pushed right), or just the
-// leading side (right — mirrored).
-// `url`, when given, makes the whole row — full width, spacers included —
-// one tap target, same medium/large-only WidgetStack.url mechanism as the
-// pills use.
 function addAlignedRow(container, buildContent, url) {
   const outerRow = container.addStack();
   if (url) outerRow.url = url;
@@ -2958,51 +3232,44 @@ function addAlignedRow(container, buildContent, url) {
   buildContent(row);
 
   if (currentTextAlignment !== "right") outerRow.addSpacer();
+  return outerRow;
 }
 
-// `iconDescriptor` comes from icon()/weatherIcon()/batteryIcon() above:
-// `{ glyph: "sf.symbol.name" }` renders as a tinted SF Symbol image;
-// `{ emoji: "🔤" }` renders the character directly as text instead.
+function addIconCell(row, iconDescriptor, color, iconSize) {
+  if (!iconDescriptor) return false;
+  if (iconDescriptor.emoji) {
+    const emojiCell = row.addText(iconDescriptor.emoji);
+    emojiCell.font = Font.systemFont(iconSize);
+  } else {
+    const symbol = SFSymbol.named(iconDescriptor.glyph);
+    symbol.applyFont(Font.systemFont(iconSize));
+    const image = row.addImage(symbol.image);
+    const isBattery = iconDescriptor.glyph.startsWith("battery.");
+    image.imageSize = isBattery ? new Size(iconSize * 1.8, iconSize) : new Size(iconSize, iconSize);
+    image.tintColor = iconDescriptor.tint ?? color;
+  }
+  return true;
+}
+
 function addIconTextRow(container, iconDescriptor, text, { color, iconSize, font, shadow }, url) {
-  addAlignedRow(container, (row) => {
-    if (iconDescriptor.emoji) {
-      const emojiCell = row.addText(iconDescriptor.emoji);
-      emojiCell.font = Font.systemFont(iconSize);
-    } else {
-      const symbol = SFSymbol.named(iconDescriptor.glyph);
-      symbol.applyFont(Font.systemFont(iconSize));
-      const image = row.addImage(symbol.image);
-      // Battery glyphs are a wide, short shape (~2:1), unlike every other
-      // icon here (calendar, gift, pins, ...), which are roughly square. A
-      // square frame aspect-fits a wide glyph by its width, leaving visible
-      // empty space above/below — it ends up looking noticeably smaller
-      // than the rest despite the same iconSize. Widening the frame while
-      // keeping height at iconSize fills it the same as everything else.
-      const isBattery = iconDescriptor.glyph.startsWith("battery.");
-      image.imageSize = isBattery ? new Size(iconSize * 1.8, iconSize) : new Size(iconSize, iconSize);
-      image.tintColor = color;
-    }
+  return addAlignedRow(container, (row) => {
+    if (addIconCell(row, iconDescriptor, color, iconSize)) row.addSpacer(6);
 
-    row.addSpacer(6);
-
-    const label = row.addText(text);
-    label.font = font;
-    label.textColor = color;
-    label.lineLimit = 1;
-    label.minimumScaleFactor = 0.8;
-    if (shadow) applyTextShadow(label, shadow);
+    const parts = Array.isArray(text) ? text : [text];
+    parts.forEach((part, index) => {
+      if (index > 0) row.addSpacer(4);
+      const label = addTextOrLiveDate(row, part, currentTextAlignment === "left" && index === parts.length - 1);
+      label.font = font;
+      label.textColor = color;
+      label.lineLimit = 1;
+      label.minimumScaleFactor = 0.8;
+      if (shadow) applyTextShadow(label, shadow);
+    });
   }, url);
 }
 
-// Fixed, vivid badge colors used by addPill — deliberately independent of
-// dark mode or a custom background image, since each pill supplies its own
-// solid fill and white text, unlike the plain PRIMARY/SECONDARY text this
-// sits alongside.
 const PILL_COLORS = {
   dateMonth: new Color("#e5484d"),
-  // The neutral outer "frame" behind an accent chip (date, temperature) —
-  // a muted capsule with a vivid chip inset in it, rather than two
-  // separate same-weight pills sitting side by side.
   frame: new Color("#52525b"),
   temperature: new Color("#f59e0b"),
   countdown: new Color("#3b82f6"),
@@ -3014,10 +3281,11 @@ const PILL_COLORS = {
   uv: new Color("#8b5cf6"),
   coldSwing: new Color("#0ea5e9"),
   warmSwing: new Color("#f97316"),
+  rainLater: new Color("#0284c7"),
+  sunset: new Color("#fb923c"),
+  leaveNow: new Color("#ef4444"),
 };
 
-// Border thickness for the Outlined pill style — shared by every outlined
-// shape so they all read as the same weight.
 const OUTLINED_PILL_BORDER_WIDTH = 3;
 
 // US AQI severity coloring, matching the EPA scale's own bands.
@@ -3027,19 +3295,10 @@ function aqiPillColor(aqi) {
   return new Color("#f97316"); // unhealthy for sensitive groups
 }
 
-// A single colored, rounded badge — white text (and, optionally, a white
-// icon) on a solid fill, normally. cornerRadius is deliberately larger than
-// it needs to be for a true pill/stadium shape; Scriptable just clips to
-// the stack's actual size, so over-rounding is a safe way to guarantee the
-// fully-rounded look without computing the pill's exact rendered height.
-// The text (+ optional icon) content shared by every pill shape below —
-// factored out so a standalone flat pill and a chip nested inside a frame
-// draw their content identically instead of one wrapping the other and
-// compounding two independent paddings into a lopsided result.
 function addPillContent(pillStack, text, style, iconDescriptor) {
   const pillTextColor = style.pillTextColor ?? Color.white();
 
-  const label = pillStack.addText(text);
+  const label = addTextOrLiveDate(pillStack, text);
   label.font = style.font;
   label.textColor = pillTextColor;
   label.lineLimit = 1;
@@ -3048,9 +3307,6 @@ function addPillContent(pillStack, text, style, iconDescriptor) {
 
   if (iconDescriptor) {
     pillStack.addSpacer(4);
-    // Font objects don't expose their point size back to JS (write-only
-    // style values in Scriptable), so this reuses the style's own
-    // already-numeric iconSize instead of trying to introspect the Font.
     const iconSize = style.iconSize;
     if (iconDescriptor.emoji) {
       const emojiCell = pillStack.addText(iconDescriptor.emoji);
@@ -3065,18 +3321,8 @@ function addPillContent(pillStack, text, style, iconDescriptor) {
   }
 }
 
-// cornerRadius on every shape below is deliberately oversized for a full
-// stadium shape — Scriptable just clips to the stack's actual rendered
-// size, so over-rounding is a safe way to guarantee the fully-rounded
-// look without computing each shape's exact height.
-// `url` is optional and, when given, makes just this pill its own tap
-// target — WidgetStack.url only takes effect on medium/large (small
-// widgets have exactly one tap region system-wide, an iOS constraint),
-// so setting it unconditionally is safe: it's simply ignored on small.
 function addPill(container, text, backgroundColor, style, iconDescriptor, url) {
   const pill = container.addStack();
-  // Outlined: a colored border with white text, no fill — nothing for a
-  // fill-stripping icon style (see currentPillStyle) to blank out.
   if (currentPillStyle === "outlined") {
     pill.borderWidth = OUTLINED_PILL_BORDER_WIDTH;
     pill.borderColor = backgroundColor;
@@ -3091,13 +3337,6 @@ function addPill(container, text, backgroundColor, style, iconDescriptor, url) {
 }
 
 // A vivid chip inset in a thin, even gray frame (the temperature pill).
-// The frame's own padding is small and uniform — the chip supplies its
-// own full padding around its text, so the frame reads as a ring around
-// an otherwise-normal pill rather than a second, independently-sized layer.
-// `url` goes on the outer frame so the whole badge (not just the chip) is
-// tappable. In the outlined style the frame-in-frame look collapses to a
-// single outlined capsule (a ring inside a ring just reads as clutter), so
-// it delegates to addPill, whose outlined branch handles that.
 function addFramedPill(container, text, color, style, iconDescriptor, url) {
   if (currentPillStyle === "outlined") {
     addPill(container, text, color, style, iconDescriptor, url);
@@ -3119,20 +3358,11 @@ function addFramedPill(container, text, color, style, iconDescriptor, url) {
   addPillContent(chip, text, style, iconDescriptor);
 }
 
-// The two-part date badge — a vivid "JUL" chip inset in the same thin gray
-// frame as addFramedPill, with the day number as plain text directly on
-// that frame (no padding of its own to compound), e.g. [JUL 11] as one
-// compound badge instead of two separate same-weight pills. `url` goes on
-// the outer frame so both the month chip and the day number are one
-// shared tap target.
-function addDateBadge(container, month, day, style, url) {
-  // Outlined: one capsule with the accent-colored border, month and day in
-  // the same white pill text as every other style — the chip-in-frame
-  // layering needs fills to read at all.
+function addDateBadge(container, month, day, style, url, accent = PILL_COLORS.dateMonth) {
   if (currentPillStyle === "outlined") {
     const outer = container.addStack();
     outer.borderWidth = OUTLINED_PILL_BORDER_WIDTH;
-    outer.borderColor = PILL_COLORS.dateMonth;
+    outer.borderColor = accent;
     outer.cornerRadius = style.iconSize;
     outer.setPadding(4, 10, 4, 10);
     outer.centerAlignContent();
@@ -3156,7 +3386,7 @@ function addDateBadge(container, month, day, style, url) {
   if (url) outer.url = url;
 
   const chip = outer.addStack();
-  chip.backgroundColor = PILL_COLORS.dateMonth;
+  chip.backgroundColor = accent;
   chip.cornerRadius = style.iconSize;
   chip.setPadding(4, 10, 4, 10);
   chip.centerAlignContent();
@@ -3170,29 +3400,8 @@ function addDateBadge(container, month, day, style, url) {
   if (style.pillShadow) applyTextShadow(dayLabel, style.pillShadow);
 }
 
-// One centered horizontal line mixing plain text and colored pill badges —
-// e.g. "It's [JUL 10] and [86°F]". `segments` is an array of either a
-// plain string, `{ pill: text, color, icon?, url? }` for a flat badge,
-// `{ framedPill: text, color, icon?, url? }` for a chip-in-a-frame badge,
-// or `{ dateBadge: { month, day }, url? }` for the two-part date badge.
-// `url`, where given, makes that one segment its own tap target — see
-// addPill's comment for why that's medium/large only and safe to always set.
-//
-// Countdown pills are deliberately computed text, not a live-ticking
-// native timer — a live element ticking in real time while everything
-// else on the widget is a frozen snapshot (refreshed only when iOS
-// decides to) is actively misleading: once the target time passes, the
-// clock just counts *up* as elapsed time while the title above it sits
-// stale. Static text stays internally consistent with the rest of the
-// card and gets recomputed correctly at the next real refresh.
-// `url`, when given, makes the whole row one tap target — for plain
-// single-string rows (no per-segment pill urls to fall back on), like the
-// small wind-down layout's title/message lines.
-// The "text" pill-style fallback for any pill/framedPill/dateBadge
-// segment — same text/shadow/tap-target handling as the plain-string
-// branch just below, factored out since three segment types need it.
 function addPlainTextSegment(row, text, style, url) {
-  const label = row.addText(text);
+  const label = addTextOrLiveDate(row, text);
   label.font = style.font;
   label.textColor = style.color;
   label.lineLimit = 1;
@@ -3204,8 +3413,8 @@ function addMixedRow(widget, segments, style, url) {
   addAlignedRow(widget, (row) => {
     segments.forEach((segment, index) => {
       if (index > 0) row.addSpacer(6);
-      if (typeof segment === "string") {
-        const label = row.addText(segment);
+      if (typeof segment === "string" || isDateLike(segment)) {
+        const label = addTextOrLiveDate(row, segment, currentTextAlignment === "left" && index === segments.length - 1);
         label.font = style.font;
         label.textColor = style.color;
         label.lineLimit = 1;
@@ -3214,7 +3423,7 @@ function addMixedRow(widget, segments, style, url) {
         if (currentPillStyle === "text") {
           addPlainTextSegment(row, `${segment.dateBadge.month} ${segment.dateBadge.day}`, style, segment.url);
         } else {
-          addDateBadge(row, segment.dateBadge.month, segment.dateBadge.day, style, segment.url);
+          addDateBadge(row, segment.dateBadge.month, segment.dateBadge.day, style, segment.url, segment.color);
         }
       } else if (segment.framedPill) {
         if (currentPillStyle === "text") {
@@ -3233,17 +3442,6 @@ function addMixedRow(widget, segments, style, url) {
 
 // MARK: - Wind-Down Mode
 
-// A hard time-of-day gate that preempts the entire state machine below.
-// The window may or may not span midnight, and the two shapes need
-// opposite logic: 22->5 (spanning) is "after start OR before end", while
-// 1->5 (same day) is "after start AND before end" — using OR for both
-// would make any same-day window cover all 24 hours. Equal start/end is a
-// zero-length window, i.e. never.
-// `weather` is optional — only needed when windDownUseSunset is on, so
-// nothing downstream breaks if it's unavailable (falls back to the fixed
-// start hour, same as if the toggle were off).
-// Whether all-day states (birthdays, holidays) may still claim the card.
-// 0 means no window at all, 24 keeps the old always-on behavior.
 function isAllDayCardWindow(settings) {
   const endHour = settings.behavior.allDayCardEndHour;
   if (endHour >= 24) return true;
@@ -3254,9 +3452,6 @@ function isAllDayCardWindow(settings) {
 function isWindDownTime(settings, weather) {
   if (!settings.behavior.windDownEnabled) return false;
 
-  // A Focus whose name looks sleep-related (fed in from a Shortcuts Focus
-  // automation) switches Wind Down on regardless of the clock — going to
-  // bed early IS winding down, whatever the schedule says.
   const focusName = readShortcutFocus(settings);
   if (focusName && /sleep|bed|wind.?down/i.test(focusName)) return true;
 
@@ -3269,13 +3464,6 @@ function isWindDownTime(settings, weather) {
   return start < end ? hour >= start && hour < end : hour >= start || hour < end;
 }
 
-// Refreshes right at the next local hour boundary. Built from local date
-// components (not epoch-millisecond arithmetic) so the midnight rollover
-// (e.g. 11pm -> 12am) is correct in every timezone — epoch math floors to
-// the nearest *UTC* hour, which only matches the local hour boundary for
-// whole-hour UTC offsets and would drift for zones like India or Nepal.
-// Passing an out-of-range hour (e.g. 24) to the Date constructor is
-// standard, spec-guaranteed rollover, not an implementation quirk.
 function computeWindDownRefreshDate() {
   const now = new Date();
   return new Date(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours() + 1, 0, 0, 0);
@@ -3291,10 +3479,6 @@ function withColor(style, color, shadow, pillTextColor, pillShadow) {
   };
 }
 
-// True if wind speed is notably high for the night, in whatever units the
-// current weather is reported in. The threshold differs by unit — imperial
-// reports mph, metric/standard report m/s, and those scales aren't
-// interchangeable (9 m/s and 9 mph are very different amounts of wind).
 function isWindyTonight(weather, settings) {
   const windSpeed = weather?.wind?.speed;
   if (windSpeed == null) return false;
@@ -3302,8 +3486,6 @@ function isWindyTonight(weather, settings) {
   return windSpeed >= threshold;
 }
 
-// A short heads-up about tonight's weather, or null when there's nothing
-// worth mentioning (the caller picks its own fallback).
 function windDownWeatherHeadsUp(settings, weather) {
   const condition = weather?.weather?.[0]?.main;
   if (condition === "Thunderstorm") return "Storms tonight";
@@ -3314,8 +3496,6 @@ function windDownWeatherHeadsUp(settings, weather) {
 }
 
 // Tonight's actual moon phase, as one of the eight standard phase glyphs.
-// Pure date math against a known new moon (Jan 6 2000 18:14 UTC) and the
-// mean synodic month — accurate to well under a day, plenty for an icon.
 const SYNODIC_MONTH_DAYS = 29.53058867;
 const KNOWN_NEW_MOON_UTC = Date.UTC(2000, 0, 6, 18, 14);
 const MOON_PHASE_GLYPHS = [
@@ -3330,54 +3510,43 @@ function moonPhaseIcon(settings, date = new Date()) {
   const index = Math.round((phase / SYNODIC_MONTH_DAYS) * 8) % 8;
 
   if (settings.behavior.iconStyle === "emoji") return { emoji: MOON_PHASE_EMOJI[index] };
-  // The moonphase.* symbols are newer (iOS 16) than most glyphs this
-  // script uses — verify before trusting, since SFSymbol.named() returns
-  // null for unknown names and a null image would crash the render.
   const glyph = MOON_PHASE_GLYPHS[index];
   return SFSymbol.named(glyph) ? { glyph } : { glyph: "moon.stars.fill" };
 }
 
-// Fetches tomorrow's first timed event — the wind-down "First up
-// tomorrow" preview. Reuses the same calendar selection as everything else.
+function windDownIsAfterMidnight(settings, date = new Date()) {
+  return date.getHours() < settings.behavior.windDownEndHour;
+}
+
 async function fetchTomorrowFirstEvent(settings) {
   if (!settings.behavior.windDownTomorrowEnabled) return null;
 
+  const now = new Date();
+  const afterMidnight = windDownIsAfterMidnight(settings, now);
+
+  if (!afterMidnight && settings.behavior.sameDayEventsOnly) return null;
+
+  const dayOffset = afterMidnight ? 0 : 1;
+
   try {
-    const now = new Date();
-    const tomorrowStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 0);
-    const tomorrowEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 2, 0, 0, 0, 0);
+    const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset, 0, 0, 0, 0);
+    const dayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate() + dayOffset + 1, 0, 0, 0, 0);
     const calendars = await resolveSelectedCalendars(settings.behavior.calendarIds);
     const events = calendars
-      ? await CalendarEvent.between(tomorrowStart, tomorrowEnd, calendars)
-      : await CalendarEvent.between(tomorrowStart, tomorrowEnd);
-    const timed = events.filter((event) => !event.isAllDay).sort((a, b) => a.startDate - b.startDate);
+      ? await CalendarEvent.between(dayStart, dayEnd, calendars)
+      : await CalendarEvent.between(dayStart, dayEnd);
+    const timed = events
+      .filter((event) => !event.isAllDay && event.startDate.getTime() > now.getTime())
+      .sort((a, b) => a.startDate - b.startDate);
     return timed[0] ?? null;
   } catch (e) {
-    console.warn(`Couldn't read tomorrow's events (${e.message}); skipping the preview.`);
+    console.warn(`Couldn't read the waking day's events (${e.message}); skipping the preview.`);
     return null;
   }
 }
 
-// Deliberately dark regardless of system light/dark mode — a bright card
-// at 11pm defeats the point — so colors are forced rather than using the
-// PRIMARY/SECONDARY_COLOR dynamics, which would go invisible on black in
-// light mode.
-//
-// The second line is a smart slot, most-useful-first: a charge reminder
-// (battery won't comfortably last the night) beats a weather heads-up
-// beats tomorrow's first event beats the configured message. When both a
-// warning and a tomorrow-event exist, the event gets the one permitted
-// third line rather than being dropped — the only state that uses it
-// outside the large-only weather footer.
 async function renderWindDownWidget(settings, family, weather) {
   const widget = new ListWidget();
-  // A custom background image wins here too — anyone who set one up
-  // expects the whole widget transparent, wind-down included, and the
-  // dark-variant slot (schedule-aware via selectedBackgroundVariant) means
-  // nighttime gets the matching dark image rather than something bright.
-  // Without one, the original soft night-sky gradient: same overall
-  // darkness as flat black (a bright card at 11pm defeats the point of
-  // this mode), just with a bit of depth.
   const variant = selectedBackgroundVariant(settings, weather);
   const backgroundImage = variant ? loadBackgroundImage(variant, settings) : null;
   if (backgroundImage) {
@@ -3393,7 +3562,7 @@ async function renderWindDownWidget(settings, family, weather) {
   const windDownShadow = resolvedTextShadow(settings, Boolean(backgroundImage));
   widget.setPadding(14, 14, 14, 14);
 
-  const ACCENT = new Color("#a5b4fc"); // soft lavender — the one accent color here, calm rather than bright/alarming
+  const ACCENT = new Color("#a5b4fc"); // soft lavender
   const MUTED = new Color("#9aa0a6");
 
   const batteryPercent = Math.round(Device.batteryLevel() * 100);
@@ -3404,23 +3573,12 @@ async function renderWindDownWidget(settings, family, weather) {
     batteryPercent <= settings.behavior.windDownChargeThresholdPercent;
   const weatherHeadsUp = windDownWeatherHeadsUp(settings, weather);
   const tomorrowEvent = await fetchTomorrowFirstEvent(settings);
-  // Bare "title · time" rather than a full "First up: ... at ..."
-  // sentence — with the row's icon plus an event title that can carry its
-  // own emoji, the sentence form overflows even on large.
   const tomorrowText = tomorrowEvent
     ? `${tomorrowEvent.title} · ${formatClockTime(tomorrowEvent.startDate, settings)}`
     : null;
 
   const hasWarning = isChargeWarning || Boolean(weatherHeadsUp);
 
-  // Wind-down is a separate render path from the reactive states, so it
-  // wires its own tap targets instead of resolveWidgetURL. The primary
-  // line goes to Weather by default (its icon is weather-related either
-  // way) — or runs the Wind Down Shortcut if one is configured, since
-  // that's a more deliberate choice. The second/third lines go to
-  // Calendar when showing tomorrow's event, Weather for the weather
-  // heads-up, and nowhere for the charge warning or the plain fallback
-  // message (no reliable deep link for either).
   const tapEnabled = settings.behavior.tapToOpenEnabled;
   const weatherURL = tapEnabled ? "weather://" : null;
   const primaryUrl = !tapEnabled
@@ -3431,18 +3589,12 @@ async function renderWindDownWidget(settings, family, weather) {
   const tomorrowUrl = tapEnabled && tomorrowEvent ? calendarURL(tomorrowEvent.startDate) : null;
   const secondLineUrl = isChargeWarning ? null : weatherHeadsUp ? weatherURL : tomorrowUrl;
 
-  // Small's own minimal layout — same reasoning as renderSmallDefaultView:
-  // roughly 150pt of width isn't enough for a bold icon+title line plus a
-  // full sentence below without truncating. No icons at all, the tomorrow
-  // preview drops to just the event title, and the title itself is scaled
-  // down — medium/large keep the fuller layout below untouched. Leading
-  // and trailing spacers together center the content vertically.
   if (family === "small") {
     widget.addSpacer();
     addMixedRow(widget, ["Wind Down"], withColor(scaledStyle(primaryStyle(family), 0.75), ACCENT, windDownShadow), primaryUrl);
     widget.addSpacer(4);
     const shortSecondLine = isChargeWarning
-      ? `Charge — ${batteryPercent}%`
+      ? `Charge: ${batteryPercent}%`
       : weatherHeadsUp ?? (tomorrowEvent ? tomorrowEvent.title : settings.behavior.windDownMessage);
     addMixedRow(widget, [shortSecondLine], withColor(secondaryStyle(family), MUTED, windDownShadow), secondLineUrl);
     widget.addSpacer();
@@ -3450,13 +3602,6 @@ async function renderWindDownWidget(settings, family, weather) {
     return widget;
   }
 
-  // The real current condition wins whenever weather data is actually
-  // available — clear nights already get a moon+stars glyph out of
-  // weatherIcon/weatherSymbolName same as everywhere else in the widget,
-  // so there's no need for a separate, less-reliable moon-phase computation
-  // to compete with it. Moon phase only ever appears as a fallback for the
-  // rare case weather couldn't be fetched at all — better than a plain
-  // generic icon, but never preferred over real data.
   const windDownIcon = weather
     ? weatherIcon(settings, weather)
     : settings.behavior.windDownMoonPhaseEnabled
@@ -3468,18 +3613,8 @@ async function renderWindDownWidget(settings, family, weather) {
   widget.addSpacer(4);
 
   if (isChargeWarning) {
-    // A real colored pill for the number — matching the "Battery Low"
-    // state's own visual language — instead of plain text, since this is
-    // the one wind-down case that's an actual warning worth the emphasis.
-    addMixedRow(widget, [{ pill: `${batteryPercent}%`, color: PILL_COLORS.battery }, "— charge tonight"], withColor(secondaryStyle(family), MUTED, windDownShadow));
+    addMixedRow(widget, [{ pill: `${batteryPercent}%`, color: PILL_COLORS.battery }, "charge tonight"], withColor(secondaryStyle(family), MUTED, windDownShadow));
   } else {
-    // Match the icon to whichever content actually ended up on this line —
-    // the bolt/plug glyph only makes sense for the charge-related fallback
-    // message, not for a weather note or tomorrow's event. weatherHeadsUp
-    // deliberately does *not* get weatherIcon(): it's only ever truthy
-    // when weather data exists, which is exactly when windDownIcon above
-    // is already showing that same condition icon — one weather glyph per
-    // card, same as everywhere else.
     const secondLine = weatherHeadsUp ?? tomorrowText ?? settings.behavior.windDownMessage;
     const secondLineIcon = weatherHeadsUp
       ? icon(settings, "windDownMoon")
@@ -3494,8 +3629,6 @@ async function renderWindDownWidget(settings, family, weather) {
     addIconTextRow(widget, icon(settings, "tomorrow"), tomorrowText, withColor(tertiaryStyle(family), MUTED, windDownShadow), tomorrowUrl);
   }
 
-  // Tonight's alarm, when a Shortcut has fed one in — exactly the thing
-  // worth double-checking from bed.
   const alarmTime = readShortcutAlarm(settings);
   if (alarmTime) {
     widget.addSpacer(4);
@@ -3507,43 +3640,55 @@ async function renderWindDownWidget(settings, family, weather) {
   return widget;
 }
 
+function setupWidget(family) {
+  const widget = new ListWidget();
+  const words = widget.addText(family === "accessoryCircular" ? "Set up" : "Tap to set up Live Context");
+  words.font = Font.mediumSystemFont(family === "accessoryCircular" ? 12 : 15);
+  words.minimumScaleFactor = 0.7;
+  widget.url = URLScheme.forRunningScript();
+  widget.refreshAfterDate = new Date(Date.now() + 5 * 60000);
+  return widget;
+}
+
 async function createWidget(settings, family = "small") {
-  // iPad's extra-large widget family gets the large layout — without this,
-  // "extraLarge" matches none of the small/medium/large checks downstream,
-  // so the biggest widget would render with medium fonts and none of the
-  // large-only extras (weather detail row, agenda).
+  if (config.runsInWidget && isFirstRun()) return setupWidget(family);
   if (family === "extraLarge") family = "large";
-  // Set before anything below can render a single row — including the
-  // error fallback, if something throws immediately — so every row this
-  // render produces (see addAlignedRow) picks it up consistently.
+  currentDuoLayout = family === "extraLargePortrait";
+  if (currentDuoLayout) family = "large";
   currentTextAlignment = settings.behavior.textAlignment ?? "center";
   currentPillStyle = settings.behavior.pillStyle ?? "filled";
   renderDeadline = Date.now() + RENDER_BUDGET_MS;
 
   try {
-    // Fetched once here (cached, so cheap) and threaded through both
-    // branches below — isWindDownTime needs it for the sunset-based start
-    // hour, and both renderWindDownWidget and buildWidgetModel already
-    // wanted their own copy, which just meant a second cache lookup before.
+    if (!settings.weather.cityId || !hasApiKey(settings)) fetchWeatherExtras(settings, getLocation("weather"));
+    if (settings.location.geofenceEnabled) getLocation("precise");
     const weather = await fetchWeather(settings);
 
-    // Lock Screen (accessory) widgets get their own minimal, text-only
-    // rendering — iOS forces them monochrome and tiny, so none of the
-    // pill/color/background system below applies. Same model, same
-    // priority order; only the presentation differs.
     if (String(family).startsWith("accessory")) {
-      const excluded = accessoryExcludedPriorities(settings);
-      const rank = accessoryRank(settings, family);
       if (isWindDownTime(settings, weather)) {
-        const lines = await windDownAccessoryLines(settings, weather, rank);
-        const widget = renderAccessoryWidget(lines, family);
+        const lines = await windDownAccessoryLines(settings, weather, family);
+        const widget = renderAccessoryWidget(lines, family, settings);
         widget.refreshAfterDate = computeWindDownRefreshDate();
         return widget;
       }
-      const fullModel = await buildWidgetModel(settings, weather, rank > 0, excluded);
-      const model = accessoryModelForRank(fullModel, rank);
-      const widget = renderAccessoryWidget(accessoryLines(model, settings), family);
-      widget.refreshAfterDate = computeRefreshDate(model, settings);
+      const fullModel = await buildWidgetModel(settings, weather, true, accessoryExcludedPriorities(settings, family), true);
+      if (isCircle(family)) {
+        fullModel.checklist = await fetchChecklist(99);
+      }
+      const model = accessoryCard(fullModel, settings, family);
+      const lines = model.priority === "quiet-line" ? quietLine(model, settings) : accessoryLines(model, settings);
+      const widget = renderAccessoryWidget(lines, family, settings);
+      widget.refreshAfterDate = new Date(Math.min(computeRefreshDate(model, settings).getTime(), isCircle(family) ? nextCircleChange(weather) : Infinity));
+      return widget;
+    }
+
+    if (settings.behavior.layout === "minimal") {
+      const near = { ...settings, behavior: { ...settings.behavior, eventLookaheadHours: Math.min(settings.behavior.eventLookaheadHours, MINIMAL_EVENT_MINUTES / 60), reminderLeadHours: Math.min(settings.behavior.reminderLeadHours, 1) } };
+      const model = await buildWidgetModel(near, weather, false, MINIMAL_SKIPS);
+      const widget = renderWidget(model, near, family);
+      // Wake up as the next event comes into range, not a whole refresh later.
+      const wake = (model.todaySchedule ?? []).map((event) => event.startDate - MINIMAL_EVENT_MINUTES * 60000).filter((time) => time > Date.now());
+      widget.refreshAfterDate = new Date(Math.min(widget.refreshAfterDate.getTime(), ...wake));
       return widget;
     }
 
@@ -3551,72 +3696,123 @@ async function createWidget(settings, family = "small") {
       return await renderWindDownWidget(settings, family, weather);
     }
 
-    // Secondary-card chips only exist on medium/large, so small skips the
-    // extra candidate evaluation entirely.
     const collectSecondary = settings.behavior.multiCardEnabled && family !== "small";
     const model = await buildWidgetModel(settings, weather, collectSecondary);
+    if (family === "large" && settings.behavior.reminderChecklistEnabled !== false) {
+      model.checklist = await fetchChecklist(currentDuoLayout ? 5 : 3);
+    }
     return renderWidget(model, settings, family);
   } catch (e) {
     console.error(`Widget failed to build: ${e}`);
+    // Scriptable 1.8 keeps a widget's last good content when an update fails.
+    const lastGood = getCacheEntry(LAST_GOOD_RENDER_KEY, null)?.data;
+    if (config.runsInWidget && Number.isFinite(lastGood) && Date.now() - lastGood < 2 * 3600000) {
+      flushCache();
+      throw e;
+    }
+    renderFailed = true;
     return renderErrorWidget(settings, family);
+  } finally {
+    flushCache();
   }
 }
 
 // MARK: - Lock Screen (Accessory) Widgets
 
-// Boils the full model down to two short plain-text lines. Reuses the
-// same formatters as the Home Screen rendering so numbers/times read
-// identically in both places — only the layout is simpler.
-// Lock Screen teamwork: a widget can't see what its neighbors display,
-// but every neighbor renders through this same script — so each records
-// what it showed (per accessory family, in the shared cache) and the
-// others avoid repeating it. A widget keeps displaying its last render
-// until iOS refreshes it, which is exactly what a recent claim
-// represents; claims older than the freshness window are ignored so a
-// widget removed from the Lock Screen stops influencing anyone within a
-// few hours. Same-family duplicates can't be told apart — pin those
-// ({"pin": ...}) instead.
-// Which slice of the ranked cascade each Lock Screen shape shows, so two
-// widgets on the same screen don't say the same thing. Rank is fixed per
-// shape rather than negotiated between widgets: iOS refreshes them in
-// separate processes at the same moment, so anything cache-based (widget
-// A writes what it picked, widget B reads it) loses the race and they all
-// land on the same state anyway. Rectangular has the richest layout, so
-// it gets the top story; inline the runner-up; circular the third.
-const ACCESSORY_RANK = { accessoryRectangular: 0, accessoryInline: 1, accessoryCircular: 2 };
+const CIRCLE_CARDS = new Set(["battery", "sunset", "uv", "air-quality", "steps", "sleep", "activity", "stocks"]);
+const isCircle = (family) => family === "accessoryCircular";
 
-function accessoryRank(settings, family) {
-  if (!settings.behavior.lockTeamworkEnabled) return 0;
-  return ACCESSORY_RANK[family] ?? 0;
+function circleSlot(settings) {
+  return Math.max(1, Math.min(4, Number(settings.behavior.lockSlot) || 1));
 }
 
-function accessoryExcludedPriorities(settings) {
-  const excluded = new Set();
-  // Apple's own weather complication can't be detected from code — the
-  // Lock Screen Shows Weather setting is the user telling us it's there.
+function accessoryExcludedPriorities(settings, family) {
+  const excluded = new Set(DEFAULT_PRIORITY_ORDER.filter((key) => CIRCLE_CARDS.has(key) !== isCircle(family)));
+  excluded.add("uv");   // Home Screen only
   if (settings.behavior.lockScreenShowsWeather) excluded.add("weather");
   return excluded;
 }
 
-// The cascade ranked best-first, as far down as it was collected. Falls
-// back toward the top when this shape's rank is deeper than the number of
-// states that currently apply, so a quiet day shows the same (real) card
-// on two widgets rather than one of them showing nothing.
-function accessoryModelForRank(model, rank) {
-  const ranked = [model, ...(model.secondaryCards ?? [])];
-  return ranked[Math.min(rank, ranked.length - 1)] ?? model;
+function accessoryCard(model, settings, family) {
+  if (model.isPinned) return model;
+  if (!isCircle(family)) return model.priority === "default" ? { ...model, priority: "quiet-line" } : model;
+
+  const { weather, events } = model;
+  const all = [model, ...(model.secondaryCards ?? [])].filter((card) => CIRCLE_CARDS.has(card.priority));
+  const ambient = (card) => card.priority === "steps" || card.priority === "activity";
+  // Alerts first (low battery, bad air, sunset coming up), then this part of the day's own numbers.
+  const cards = [...all.filter((card) => !ambient(card)), ...circleFacts(model, settings, all.filter(ambient))];
+  cards.push({ priority: "battery", weather, events, battery: { level: Math.max(0, Device.batteryLevel()) } });   // offline: always known
+  return cards[Math.min(circleSlot(settings), cards.length) - 1];
 }
 
-// The Lock Screen during wind-down: iOS's own Sleep Focus screen already
-// dims everything, labels itself Sleep, and shows the alarm chip — so a
-// widget announcing "Wind Down" plus a truncated slogan is redundant
-// twice over. Instead each accessory widget picks the most useful
-// nighttime fact it can — charge warning, weather heads-up, tomorrow's
-// first event, the fed-in alarm — coordinating through the same claims
-// as the daytime states so multiple widgets pick different ones. The
-// bare "Wind Down" card is the last resort, not the headline.
-async function windDownAccessoryLines(settings, weather, rank) {
-  const candidates = [];
+// What the circle shows when nothing is urgent: a different number for each part of the day.
+const CIRCLE_PARTS = [5, 8, 10, 12, 15, 19, 21];
+
+function circleFacts(model, settings, ambient, now = new Date()) {
+  const { weather, events, forecast } = model;
+  const hour = now.getHours(), sun = getSunTimes(weather);
+  const fact = (glyph, value, unit, title) => ({ priority: "fact", weather, events, lines: { glyph, title, subtitle: null, compact: { glyph, value: String(value), unit } } });
+  const current = weather ? Math.round(weather.main.temp) : null;
+  const degrees = (temp, glyph, unit, title) => (Number.isFinite(temp) && Math.round(temp) !== current ? fact(glyph, `${Math.round(temp)}\u00b0`, unit, title) : null);
+
+  const due = (model.checklist ?? []).length;
+  const rain = Math.max(0, ...(forecast?.hourlyRainChance ?? []).map((entry) => entry.chance));
+  const at7 = (forecast?.hourlyTemp ?? []).find((entry) => new Date(entry.time).getHours() === 19 && entry.time > now);
+  const swing = forecast ? Math.abs(forecast.tomorrowHigh - forecast.todayHigh) >= settings.behavior.tempSwingThresholdDegrees : false;
+  const facts = {
+    high: degrees(forecast?.todayHigh, "thermometer.high", "HIGH", "Today's high"),
+    rain: rain >= 20 ? fact("umbrella.fill", `${rain}%`, "RAIN", "Chance of rain") : null,
+    low: degrees(Math.min(...(forecast?.nextHours ?? []).map((entry) => entry.temp)), "thermometer.low", "LOW", "Overnight low"),
+    charge: !Device.isCharging() && Device.batteryLevel() >= 0 && Device.batteryLevel() <= 0.5
+      ? { priority: "battery", weather, events, battery: { level: Device.batteryLevel() } } : null,
+    due: due ? fact("checklist", due, "DUE", "Reminders due") : null,
+    steps: ambient[0] ?? null,
+    tonight: degrees(at7?.temp, "moon.fill", at7 && formatClockTime(new Date(at7.time), settings).replace(/:00(?=\s?[AP]M)/i, ""), "This evening"),
+    tomorrow: swing ? null : degrees(forecast?.tomorrowHigh, "thermometer.medium", "TMRW", "Tomorrow's high"),
+    shift: model.upcomingShift ? { priority: "work-shift", shift: model.upcomingShift, weather, events } : null,
+    sunrise: sun ? { priority: "default", weather, events, alternate: true } : null,
+  };
+  const order = hour < 5 ? ["sunrise"]
+    : hour < 8 ? ["high", "rain", "due"]
+    : hour < 10 ? ["rain", "due", "high"]
+    : hour < 12 ? ["due", "rain", "high"]
+    : hour < 15 ? ["due", "rain", "shift", "tonight"]
+    : hour < 19 && !(sun && now >= sun.sunset) ? ["tonight", "due", "steps"]
+    : hour < 19 ? ["tomorrow", "low", "due"]
+    : hour < 21 ? ["shift", "low", "sunrise"]
+    : ["charge", "sunrise", "shift"];
+  return order.map((key) => facts[key]).filter(Boolean);
+}
+
+function nextCircleChange(weather, now = new Date()) {
+  const sunset = getSunTimes(weather)?.sunset;
+  const times = CIRCLE_PARTS.map((hour) => new Date(now.getFullYear(), now.getMonth(), now.getDate(), hour).getTime());
+  if (sunset) times.push(sunset.getTime() + 60000);
+  return Math.min(...times.filter((time) => time > now.getTime()), Infinity);
+}
+
+// The line above the time when no card applies: the holiday, a later event, then the weather.
+function quietLine(model, settings) {
+  const holiday = todaysHoliday(settings);
+  if (holiday) {
+    const lines = accessoryLines({ priority: "holiday", holiday }, settings);
+    if (isAllDayCardWindow(settings) || !model.weather || settings.behavior.lockScreenShowsWeather) return lines;
+    const words = `${formatTemperature(model.weather, settings)} ${shortWeather(model.weather)}`;
+    return { ...lines, title: words, subtitle: null, inline: `${holidayLook(holiday).emoji} ${words}` };
+  }
+  const next = model.events?.[0];
+  if (next) {
+    const time = formatClockTime(next.startDate, settings).replace(/:00(?=\s?[AP]M)/i, "");
+    return { glyph: "calendar", title: next.title, subtitle: time, inline: `${time} \u00b7 ${clipWords(next.title, INLINE_MAX_WIDTH - inlineWidth(`${time} \u00b7 `))}` };
+  }
+  if (model.weather && !settings.behavior.lockScreenShowsWeather) return accessoryLines({ ...model, priority: "default" }, settings);
+  const hour = new Date().getHours(), when = hour < 5 || hour >= 17 ? "tonight" : "today";
+  return { glyph: "calendar", title: `Nothing on ${when}`, subtitle: null, inline: `Nothing on ${when}` };
+}
+
+async function windDownAccessoryLines(settings, weather, family) {
+  const line = [], circle = [];
 
   const batteryPercent = Math.round(Device.batteryLevel() * 100);
   const isChargeWarning =
@@ -3626,8 +3822,7 @@ async function windDownAccessoryLines(settings, weather, rank) {
     batteryPercent <= settings.behavior.windDownChargeThresholdPercent;
   if (isChargeWarning) {
     const batteryGlyph = batterySymbolName(Device.batteryLevel());
-    candidates.push({
-      claim: "wind-down-charge",
+    circle.push({
       glyph: batteryGlyph,
       title: `Charge · ${batteryPercent}%`,
       subtitle: "Before bed",
@@ -3638,8 +3833,7 @@ async function windDownAccessoryLines(settings, weather, rank) {
   const weatherHeadsUp = windDownWeatherHeadsUp(settings, weather);
   if (weatherHeadsUp) {
     const weatherGlyph = weatherSymbolName(weather);
-    candidates.push({
-      claim: "wind-down-weather",
+    line.push({
       glyph: weatherGlyph,
       title: weatherHeadsUp,
       subtitle: null,
@@ -3647,21 +3841,21 @@ async function windDownAccessoryLines(settings, weather, rank) {
     });
   }
 
+  const shift = await fetchUpcomingShift(settings);
   const tomorrowEvent = await fetchTomorrowFirstEvent(settings);
-  if (tomorrowEvent) {
-    candidates.push({
-      claim: "wind-down-tomorrow",
+  if (tomorrowEvent && !isSameEvent(tomorrowEvent, shift)) {
+    line.push({
       glyph: "calendar",
       title: tomorrowEvent.title,
-      subtitle: `Tomorrow · ${formatClockTime(tomorrowEvent.startDate, settings)}`,
+      subtitle: `${windDownIsAfterMidnight(settings) ? "Later today" : "Tomorrow"} · ${formatClockTime(tomorrowEvent.startDate, settings)}`,
+      inline: `${formatClockTime(tomorrowEvent.startDate, settings)} ${clipInline(tomorrowEvent.title, INLINE_MAX_WIDTH - inlineWidth(`${formatClockTime(tomorrowEvent.startDate, settings)} `))}`,
       compact: { glyph: "calendar", value: "Tmrw" },
     });
   }
 
   const alarmTime = readShortcutAlarm(settings);
   if (alarmTime) {
-    candidates.push({
-      claim: "wind-down-alarm",
+    line.push({
       glyph: "alarm.fill",
       title: `Alarm · ${formatClockTime(alarmTime, settings)}`,
       subtitle: null,
@@ -3669,11 +3863,10 @@ async function windDownAccessoryLines(settings, weather, rank) {
     });
   }
 
-  const forecast = await fetchForecast(settings, weather);
+  const [forecast] = await fetchWeatherExtras(settings, weather?.coord ?? null);
   if (forecast?.tomorrowHigh != null) {
     const high = Math.round(forecast.tomorrowHigh);
-    candidates.push({
-      claim: "wind-down-forecast",
+    line.push({
       glyph: "thermometer.sun.fill",
       title: `Tomorrow · ${high}°`,
       subtitle: "Forecast high",
@@ -3684,8 +3877,7 @@ async function windDownAccessoryLines(settings, weather, rank) {
 
   const stepsToday = readShortcutSteps(settings);
   if (stepsToday != null) {
-    candidates.push({
-      claim: "wind-down-steps",
+    circle.push({
       glyph: "figure.walk.circle.fill",
       title: `${stepsToday.toLocaleString()} steps`,
       subtitle: "Today",
@@ -3699,8 +3891,7 @@ async function windDownAccessoryLines(settings, weather, rank) {
     const hours = Math.floor(sleepHours);
     const minutes = Math.round((sleepHours - hours) * 60);
     const duration = minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
-    candidates.push({
-      claim: "wind-down-sleep",
+    circle.push({
       glyph: "bed.double.fill",
       title: `${duration} sleep`,
       subtitle: "Last night",
@@ -3708,45 +3899,49 @@ async function windDownAccessoryLines(settings, weather, rank) {
     });
   }
 
-  // Always applies, so the pool can never run dry and leave two widgets
-  // repeating each other. Ambient rather than informative, which is why
-  // it sits last.
-  // Lock Screen widgets render SF Symbols only, so the emoji icon style's
-  // moon has to fall back to a glyph here rather than being skipped.
+  if (shift) circle.splice(isChargeWarning ? 1 : 0, 0, workBadgeLines(shift, settings, windDownIsAfterMidnight(settings) ? "Later today" : "Tomorrow"));
   const moonGlyph = moonPhaseIcon(settings).glyph ?? "moon.stars.fill";
-  candidates.push({
-    claim: "wind-down-moon",
-    glyph: moonGlyph,
-    title: "Wind Down",
-    subtitle: settings.behavior.windDownMessage,
-    inline: "Wind Down",
-    compact: { glyph: moonGlyph, value: "Zzz" },
-  });
+  circle.push({ glyph: moonGlyph, title: "Wind Down", subtitle: null, compact: { glyph: moonGlyph, value: "Zzz" } });
+  line.push({ glyph: "bed.double.fill", title: "Good night", subtitle: settings.behavior.windDownMessage, inline: "Good night" });
 
-  if (candidates.length > 0) return candidates[Math.min(rank ?? 0, candidates.length - 1)];
-  return {
-    claim: "wind-down",
-    glyph: "moon.zzz.fill",
-    title: "Wind Down",
-    subtitle: null,
-    compact: { glyph: "moon.zzz.fill", value: "Zzz" },
-  };
+  return isCircle(family) ? circle[Math.min(circleSlot(settings), circle.length) - 1] : line[0];
 }
 
-// The inline slot shares one line with the Lock Screen's own date, so
-// there's room for roughly this much before iOS starts hacking the end
-// off — and a truncated phrase usually loses exactly the part that
-// mattered ("Birthday Today · Daniel Wa…" keeps the category and drops
-// the name). Rather than trimming, states supply an `inline` phrase
-// carrying the actual news in as few words as possible; the fallbacks
-// below prefer a complete shorter phrase over a clipped longer one.
-const INLINE_MAX_CHARS = 28;
+const INLINE_MAX_WIDTH = 18;
+
+function inlineWidth(text) {
+  let width = 0;
+  for (const ch of text) {
+    width += /[ijl.,:;'!·| ]/.test(ch) ? 0.5
+      : /[frt°]/.test(ch) ? 0.75
+      : /[mwMW%…]/.test(ch) ? 1.7
+      : /[A-Z0-9~&]/.test(ch) ? 1.25
+      : /[^\u0000-\u024F]/.test(ch) ? 1.9 // emoji, ♪, CJK
+      : 1.08;
+  }
+  return width;
+}
+
+function clipInline(text, room = INLINE_MAX_WIDTH) {
+  if (inlineWidth(text) <= room) return text;
+  let cut = text;
+  while (cut && inlineWidth(cut) + 1.7 > room) cut = cut.slice(0, -1);
+  return `${cut.trimEnd()}…`;
+}
+
+// Whole words only, for titles beside a time: "Lunch with Alex" → "Lunch".
+function clipWords(text, room = INLINE_MAX_WIDTH) {
+  if (inlineWidth(text) <= room) return text;
+  const words = String(text).split(/\s+/);
+  while (words.length > 1) {
+    words.pop();
+    const cut = words.join(" ").replace(/(\s+(with|and|at|for|the|to|of|in|on|a))+$/i, "").replace(/[\s,:;\u2013\u2014-]+$/, "");   // no dangling "Lunch with"
+    if (inlineWidth(cut) <= room) return cut;
+  }
+  return clipInline(text, room);
+}
 
 function inlineText(lines) {
-  // Most-informative first, shortest last — the first one that actually
-  // fits wins, so a long event title falls back to the title alone rather
-  // than a clipped sentence. Truncation is the last resort, not the
-  // first response.
   const candidates = [
     lines.inline,
     lines.subtitle ? `${lines.title} · ${lines.subtitle}` : null,
@@ -3754,67 +3949,150 @@ function inlineText(lines) {
   ].filter(Boolean);
 
   for (const candidate of candidates) {
-    if (candidate.length <= INLINE_MAX_CHARS) return candidate;
+    if (inlineWidth(candidate) <= INLINE_MAX_WIDTH) return candidate;
   }
-  const shortest = candidates.reduce((best, candidate) => (candidate.length < best.length ? candidate : best), candidates[0] ?? "");
-  return `${shortest.slice(0, INLINE_MAX_CHARS - 1).trimEnd()}…`;
+  return clipWords(candidates.reduce((best, c) => (inlineWidth(c) < inlineWidth(best) ? c : best), candidates[0] ?? ""));   // whole words, not "Scattered cl…"
 }
 
-// "8.4k" instead of "8,432" — a Lock Screen circle has room for about
-// four characters before scaling turns them to fuzz.
 function compactNumber(value) {
   if (value >= 10000) return `${Math.round(value / 1000)}k`;
   if (value >= 1000) return `${(value / 1000).toFixed(1)}k`;
   return String(Math.round(value));
 }
 
-// Each state's Lock Screen forms: `title`/`subtitle` for rectangular and
-// inline, plus `compact` — one glyph and one short value — for the
-// complication-style circular. The rule for compact values: a number the
-// glyph can disambiguate beats a word, and nothing over ~5 characters.
+// Each state's Lock Screen forms.
 function accessoryLines(model, settings) {
   const weather = model.weather;
   const temp = weather ? formatTemperature(weather, settings) : null;
   const compactTemp = weather ? `${Math.round(weather.main.temp)}°` : null;
 
   switch (model.priority) {
+    case "fact":
+      return model.lines;
+    case "work-shift":
+      return workBadgeLines(model.shift, settings, windDownIsAfterMidnight(settings) ? "Later today" : "Tomorrow");
     case "severe-weather":
       return { glyph: "exclamationmark.triangle.fill", title: model.alert.event ?? "Severe Weather", subtitle: formatAlertUntil(model.alert, settings), inline: model.alert.event ?? "Severe Weather", compact: { glyph: "exclamationmark.triangle.fill", value: "Alert" } };
+    case "leave-by": {
+      if (model.minutesUntilLeave <= 0) {
+        return { glyph: "timer", title: "Leave now", subtitle: model.event.title, inline: `Leave now · ${model.event.title}`, compact: { glyph: "timer", value: "Now" }, gauge: { fraction: 1, label: "Now" } };
+      }
+      const leaveAt = minutesFromNow(model.minutesUntilLeave);
+      return {
+        glyph: "timer",
+        title: `Leave for ${model.event.title}`,
+        until: leaveAt,
+        subtitle: `${model.travelEstimate.minutes} min drive`,
+        inline: `Leave by ${formatClockTime(leaveAt, settings)}`,
+        compact: { glyph: "timer", value: `${model.minutesUntilLeave}m` },
+        gauge: { fraction: approachFraction(model.minutesUntilLeave, settings.behavior.leaveByLeadMinutes) },
+      };
+    }
     case "high-value-event":
     case "event": {
       const glyph = model.priority === "high-value-event" ? "star.circle.fill" : "calendar";
-      return { glyph, title: model.event.title, subtitle: `In ${formatCountdownValue(model.event.startDate)}`, inline: `${model.event.title} in ${formatCountdownValue(model.event.startDate)}`, compact: { glyph, value: formatCountdownValue(model.event.startDate).replace(/\s+/g, "") } };
+      const start = model.event.startDate;
+      const clock = formatClockTime(start, settings);
+      const shortClock = clock.replace(/:00(?=\s?[AP]M)/i, "");
+      const name = clipWords(model.event.title, INLINE_MAX_WIDTH - inlineWidth(`${shortClock} · `));
+      const next = (model.events ?? []).find((e) => e.startDate > start && e.identifier !== model.event.identifier);
+      return {
+        glyph,
+        title: model.event.title,
+        until: start,
+        subtitle: next ? `Then ${next.title} ${formatClockTime(next.startDate, settings)}` : model.event.location || null,
+        inline: `${shortClock} · ${name}`,
+        compact: { glyph, value: formatCountdownValue(start).replace(/\s+/g, "") },
+        gauge: { fraction: approachFraction((start - Date.now()) / 60000, 180) },
+      };
     }
     case "event-arrival":
       return { glyph: "figure.walk", title: `Welcome to ${model.event.title}!`, subtitle: model.event.location, inline: `At ${model.event.title}`, compact: { glyph: "figure.walk", value: "Here" } };
     case "rain-incoming":
-      return { glyph: "cloud.rain.fill", title: `Rain in ${model.minutesUntilRain}m`, subtitle: temp, compact: { glyph: "cloud.rain.fill", value: `${model.minutesUntilRain}m` } };
+      return {
+        glyph: "cloud.rain.fill",
+        title: "Rain coming",
+        until: minutesFromNow(model.minutesUntilRain),
+        subtitle: temp,
+        inline: `Rain ~${formatClockTime(minutesFromNow(model.minutesUntilRain), settings)}`,
+        compact: { glyph: "cloud.rain.fill", value: `${model.minutesUntilRain}m` },
+        gauge: { fraction: approachFraction(model.minutesUntilRain, settings.behavior.rainNowcastLookaheadMinutes) },
+      };
     case "custom-message": {
       const glyph = model.message.glyph && SFSymbol.named(model.message.glyph) ? model.message.glyph : "bell.badge.fill";
       return { glyph, title: model.message.title, subtitle: model.message.subtitle, inline: model.message.title, compact: { glyph, value: "New" } };
     }
     case "commute":
       return { glyph: "car.fill", title: `Commute ~${model.commute.minutes} min`, subtitle: formatDistance(model.commute.distanceMeters, settings), compact: { glyph: "car.fill", value: `${model.commute.minutes}m` } };
+    case "commute-home":
+      return { glyph: "house.fill", title: `Home in ~${model.commute.minutes} min`, subtitle: formatDistance(model.commute.distanceMeters, settings), inline: `Home ~${model.commute.minutes} min`, compact: { glyph: "house.fill", value: `${model.commute.minutes}m` } };
+    case "event-weather": {
+      const { event, kind, chance, temp: degrees } = model.eventWeather;
+      const glyph = kind === "rain" ? "umbrella.fill" : "thermometer.sun.fill";
+      const what = kind === "rain" ? `Rain ${chance}%` : `${degrees}°`;
+      return {
+        glyph,
+        title: kind === "rain" ? `Rain likely for ${event.title}` : `Hot for ${event.title}`,
+        subtitle: `${what} at ${formatClockTime(event.startDate, settings)}`,
+        inline: `${what} · ${event.title}`,
+        compact: { glyph, value: kind === "rain" ? `${chance}%` : `${degrees}°` },
+        gauge: kind === "rain" ? { fraction: chance / 100, label: `${chance}%` } : undefined,
+      };
+    }
+    case "conflict": {
+      const when = formatClockTime(model.conflict.at, settings);
+      return {
+        glyph: "calendar.badge.exclamationmark",
+        title: `Double-booked ${when}`,
+        subtitle: `${model.conflict.first.title} · ${model.conflict.second.title}`,
+        inline: `Clash ${when}: ${clipInline(model.conflict.second.title, INLINE_MAX_WIDTH - inlineWidth(`Clash ${when}: `))}`,
+        compact: { glyph: "calendar.badge.exclamationmark", value: when.replace(/\s+/g, "") },
+      };
+    }
     case "geofence":
       return { glyph: "mappin.circle.fill", title: `At ${model.geofence.label}`, subtitle: `Since ${formatClockTime(new Date(model.geofence.arrivedAt), settings)}`, compact: { glyph: "mappin.circle.fill", value: model.geofence.label.replace(/^the /, "") } };
     case "battery":
-      return { glyph: batterySymbolName(model.battery.level), title: `Battery ${Math.round(model.battery.level * 100)}%`, subtitle: "Charge soon", compact: { glyph: batterySymbolName(model.battery.level), value: `${Math.round(model.battery.level * 100)}%` } };
+      return { glyph: batterySymbolName(model.battery.level), title: `Battery ${Math.round(model.battery.level * 100)}%`, subtitle: "Charge soon", compact: { glyph: batterySymbolName(model.battery.level), value: `${Math.round(model.battery.level * 100)}%` }, gauge: { fraction: model.battery.level, label: `${Math.round(model.battery.level * 100)}%` } };
     case "weather":
-      return { glyph: weatherSymbolName(model.weather), title: describeWeather(model.weather), subtitle: temp, compact: { glyph: weatherSymbolName(model.weather), value: compactTemp } };
+      return { glyph: weatherSymbolName(model.weather), title: describeWeather(model.weather), subtitle: temp, inline: `${shortWeather(model.weather)} now`, compact: { glyph: weatherSymbolName(model.weather), value: compactTemp } };
+    case "sunset":
+      return {
+        glyph: "sunset.fill",
+        title: "Sunset",
+        until: getSunTimes(model.weather)?.sunset ?? minutesFromNow(model.sunsetMinutes),
+        subtitle: describeSunset(model.sunsetMinutes, model.weather, settings),
+        inline: `Sunset ${formatClockTime(getSunTimes(model.weather)?.sunset ?? minutesFromNow(model.sunsetMinutes), settings)}`,
+        compact: { glyph: "sunset.fill", value: `${model.sunsetMinutes}m` },
+        gauge: { fraction: approachFraction(model.sunsetMinutes, settings.behavior.sunsetLeadMinutes) },
+      };
+    case "rain-later": {
+      const when = formatClockTime(new Date(model.rainLater.time), settings);
+      return { glyph: "umbrella.fill", title: `Rain ${model.rainLater.chance}%`, subtitle: `Around ${when}`, inline: `Rain ${model.rainLater.chance}% ~${when}`, compact: { glyph: "umbrella.fill", value: `${model.rainLater.chance}%` } };
+    }
     case "air-quality":
-      return { glyph: "aqi.medium", title: `AQI ${model.aqi}`, subtitle: "Poor air quality", compact: { glyph: "aqi.medium", value: String(model.aqi) } };
+      return { glyph: "aqi.medium", title: `AQI ${model.aqi}`, subtitle: "Poor air quality", compact: { glyph: "aqi.medium", value: String(model.aqi) }, gauge: { fraction: model.aqi / 300, label: String(model.aqi) } };
     case "uv":
-      return { glyph: "sun.max.fill", title: `UV ${model.uvIndex}`, subtitle: "Wear sunscreen", compact: { glyph: "sun.max.fill", value: `UV${model.uvIndex}` } };
+      return {
+        glyph: "sun.max.fill",
+        title: `UV ${model.uvIndex} now`,
+        subtitle: describeUvTrend(model.uvIndex, model.uvPeak, settings),
+        inline: `UV ${model.uvIndex} now`,
+        compact: { glyph: "sun.max.fill", value: `UV${model.uvIndex}` },
+        gauge: { fraction: model.uvIndex / 11, label: String(model.uvIndex) },
+      };
     case "holiday":
-      return { glyph: "sparkles", title: `Happy ${model.holiday}!`, subtitle: temp, compact: { glyph: "sparkles", value: "Today" } };
+      return {
+        glyph: holidayLook(model.holiday).glyph, title: holidayWords(model.holiday), subtitle: temp,
+        inline: `${holidayLook(model.holiday).emoji} ${holidayWords(model.holiday)}`, inlineGlyph: false,
+        compact: { glyph: holidayLook(model.holiday).glyph, value: "Today" },
+      };
     case "birthdays":
       return {
         glyph: "gift.fill",
         title: model.contactBirthdays.length === 1 ? "Birthday Today" : `${model.contactBirthdays.length} Birthdays Today`,
         subtitle: model.contactBirthdays.join(", "),
-        // The name is the news; "Birthday Today" is just the category.
         inline: model.contactBirthdays.length === 1
-          ? `${model.contactBirthdays[0]}'s birthday`
+          ? [model.contactBirthdays[0], model.contactBirthdays[0].split(" ")[0]].map((name) => `${name}'s birthday`).find((line) => inlineWidth(line) <= INLINE_MAX_WIDTH)
           : `${model.contactBirthdays.length} birthdays today`,
         compact: { glyph: "gift.fill", value: String(model.contactBirthdays.length) },
       };
@@ -3823,7 +4101,7 @@ function accessoryLines(model, settings) {
         glyph: "checkmark.circle.fill",
         title: model.dueReminders.length === 1 ? "1 Reminder Due" : `${model.dueReminders.length} Reminders Due`,
         subtitle: model.dueReminders[0].title,
-        inline: model.dueReminders.length === 1 ? model.dueReminders[0].title : `${model.dueReminders.length} reminders due`,
+        inline: model.dueReminders.length === 1 ? `Due: ${clipInline(model.dueReminders[0].title, INLINE_MAX_WIDTH - inlineWidth("Due: "))}` : `${model.dueReminders.length} reminders due`,
         compact: { glyph: "checkmark.circle.fill", value: String(model.dueReminders.length) },
       };
     case "steps": {
@@ -3845,12 +4123,12 @@ function accessoryLines(model, settings) {
         : model.activity.activeCalories != null
         ? String(Math.round(model.activity.activeCalories))
         : `${Math.round(model.activity.standHours)}h`;
-      return { glyph: "figure.run.circle.fill", title: "Activity", subtitle: parts.join(" · "), inline: parts[0] ? `${parts[0]} today` : "Activity", compact: { glyph: "figure.run.circle.fill", value: compactValue } };
+      return { glyph: "figure.run.circle.fill", title: "Activity", subtitle: parts.join(" · "), inline: parts[0] ? `${parts[0]} today` : "Activity", compact: { glyph: "figure.run.circle.fill", value: compactValue }, rings: activityRings(model.activity, settings) };
     }
     case "stocks": {
       const first = model.stockQuotes[0];
       const changePct = ((first.price - first.previousClose) / first.previousClose) * 100;
-      const arrow = changePct > 0.005 ? "▲" : changePct < -0.005 ? "▼" : "–";
+      const arrow = changePct > 0.005 ? "▲" : changePct < -0.005 ? "▼" : "=";
       return { glyph: "chart.line.uptrend.xyaxis", title: "Markets Closed", subtitle: model.stockQuotes.map((quote) => formatStockQuote(quote)).join("  "), inline: formatStockQuote(first), compact: { glyph: "chart.line.uptrend.xyaxis", value: `${arrow}${Math.abs(changePct).toFixed(1)}%` } };
     }
     case "temp-swing":
@@ -3862,103 +4140,174 @@ function accessoryLines(model, settings) {
         compact: { glyph: model.tempSwing.delta < 0 ? "thermometer.snowflake" : "thermometer.sun.fill", value: `${Math.round(model.tempSwing.tomorrowHigh)}°` },
       };
     case "now-playing":
-      return { glyph: "music.note", title: model.nowPlaying.title, subtitle: model.nowPlaying.artist, inline: model.nowPlaying.title, compact: { glyph: "music.note", value: "♪" } };
+      return { glyph: "music.note", title: model.nowPlaying.title, subtitle: model.nowPlaying.artist, inline: `♪ ${model.nowPlaying.title}`, compact: { glyph: "music.note", value: "♪" } };
     default: {
-      // The Lock Screen natively shows the time and date, so neither ever
-      // appears here, and a greeting is decoration, not information — the
-      // idle state leads with weather (unless the Lock Screen Shows
-      // Weather setting says that's already covered) and spends its
-      // second line on the next event. The greeting only appears when
-      // there's literally nothing else.
+      const sun = model.alternate ? getSunTimes(weather) : null;
+      if (sun) {
+        const now = new Date();
+        const setting = now >= sun.sunrise && now < sun.sunset;
+        const next = setting ? sun.sunset : now < sun.sunrise ? sun.sunrise : new Date(sun.sunrise.getTime() + 86400000);
+        const glyph = setting ? "sunset.fill" : "sunrise.fill";
+        const time = formatClockTime(next, settings);
+        return { glyph, title: `${setting ? "Sunset" : "Sunrise"} ${time}`, subtitle: null, compact: { glyph, value: time.replace(/\s+/g, "") } };
+      }
       const nextEvent = model.events?.[0] ?? null;
       const showWeather = weather && !settings.behavior.lockScreenShowsWeather;
       const title = showWeather
-        ? `${temp} ${describeWeather(weather)}`
+        ? `${temp} ${describeWeather(weather)}${weatherStaleSuffix(weather)}`
         : nextEvent ? nextEvent.title : `${getGreeting()}, ${settings.user.name}`;
       const subtitle = showWeather
-        ? (nextEvent ? `${nextEvent.title} · in ${formatCountdownValue(nextEvent.startDate)}` : null)
-        : nextEvent ? `In ${formatCountdownValue(nextEvent.startDate)}` : null;
+        ? (nextEvent ? `${nextEvent.title} · ${formatClockTime(nextEvent.startDate, settings)}` : null)
+        : nextEvent ? `At ${formatClockTime(nextEvent.startDate, settings)}` : null;
       const idleGlyph = showWeather ? weatherSymbolName(weather) : nextEvent ? "calendar" : "sparkles";
+      // "52°F Scattered clouds" is too wide beside the date ("Scattered cl…"): fall back to one word.
+      const inline = showWeather
+        ? [title, `${temp} ${shortWeather(weather)}${weatherStaleSuffix(weather)}`, `${temp} ${shortWeather(weather)}`].find((line) => inlineWidth(line) <= INLINE_MAX_WIDTH) ?? temp
+        : null;
       return {
         glyph: idleGlyph,
         title,
         subtitle,
-        compact: { glyph: idleGlyph, value: showWeather ? compactTemp : nextEvent ? formatCountdownValue(nextEvent.startDate).replace(/\s+/g, "") : String(new Date().getDate()) },
+        inline,
+        compact: { glyph: idleGlyph, value: showWeather ? compactTemp : nextEvent ? formatClockTime(nextEvent.startDate, settings).replace(/\s+/g, "") : String(new Date().getDate()) },
       };
     }
   }
 }
 
-// No explicit colors anywhere here — the Lock Screen applies its own
-// vibrant/monochrome rendering, and fighting it with fixed colors is
-// exactly the mistake the pill system makes under forced styles. The
-// frosted addAccessoryWidgetBackground box is only used on circular
-// (where it reads as the standard gauge circle); on rectangular it just
-// looks like a gray slab behind the text, so that family renders its
-// icon+text directly on the wallpaper the way Apple's own Lock Screen
-// widgets do.
-function renderAccessoryWidget(lines, family) {
+function renderAccessoryWidget(lines, family, settings) {
   const widget = new ListWidget();
   widget.setPadding(0, 0, 0, 0);
 
+  // Inline allows one image and one text.
   if (family === "accessoryInline") {
+    const symbol = lines.inlineGlyph !== false && lines.glyph && SFSymbol.named(lines.glyph);
+    if (symbol) widget.addImage(symbol.image);
     widget.addText(inlineText(lines));
     return widget;
   }
 
   if (family === "accessoryCircular") {
-    // Complication style: the state's glyph over one short bold value —
-    // "8.4k" under a walking figure, "84°" under a sun — instead of a
-    // sentence crushed into a circle.
     widget.addAccessoryWidgetBackground = true;
-    widget.addSpacer();
+    if (lines.rings && typeof widget.addProgress === "function") {
+      widget.addSpacer();
+      const row = widget.addStack();
+      row.addSpacer();
+      addRingCluster(row, lines.rings, 62, 6);
+      row.addSpacer();
+      widget.addSpacer();
+      return widget;
+    }
+    let box = widget;
+    if (lines.gauge && typeof widget.addProgress === "function") {
+      box = widget.addProgress(clamp(lines.gauge.fraction, 0, 1) * 100, {
+        style: "circular",
+        progressColor: Color.white(),
+        trackColor: new Color("#ffffff", 0.25),
+        thickness: 5,
+      });
+      box.size = new Size(64, 64);
+      box.layoutVertically();
+    } else if (lines.gauge) {
+      widget.backgroundImage = ringImage(lines.gauge.fraction);
+    }
+    box.addSpacer();
     const compact = lines.compact ?? { glyph: lines.glyph, value: lines.title };
+    const centered = (build) => {
+      const row = box.addStack();
+      row.addSpacer();
+      const item = build(row);
+      row.addSpacer();
+      return item;
+    };
     if (compact.glyph && SFSymbol.named(compact.glyph)) {
       const symbol = SFSymbol.named(compact.glyph);
-      symbol.applyFont(Font.systemFont(13));
-      const glyphRow = widget.addStack();
-      glyphRow.addSpacer();
-      const image = glyphRow.addImage(symbol.image);
-      image.imageSize = new Size(14, 14);
-      glyphRow.addSpacer();
-      widget.addSpacer(1);
+      symbol.applyFont(Font.semiboldSystemFont(12));
+      centered((row) => { row.addImage(symbol.image).imageSize = new Size(13, 13); });
+      box.addSpacer(1);
     }
-    const label = widget.addText(compact.value);
-    label.font = Font.boldSystemFont(15);
+    const ticking = lines.until && lines.until - Date.now() < 3600000;
+    let value = ticking ? null : lines.until ? formatClockTime(lines.until, settings) : lines.gauge?.label ?? compact.value;
+    // "7:00 PM" -> "7:00" with a small "PM" under it, like Apple's alarm.
+    const clock = value && String(value).match(/^(\d{1,2}:\d{2})\s*([AP]M)$/i);
+    if (clock) value = clock[1];
+    const label = centered((row) => {
+      const text = ticking ? row.addDate(lines.until) : row.addText(String(value));
+      if (ticking) text.applyTimerStyle();
+      return text;
+    });
+    label.font = Font.semiboldRoundedSystemFont(box === widget ? 20 : 16);
     label.lineLimit = 1;
-    label.minimumScaleFactor = 0.4;
+    label.minimumScaleFactor = 0.5;
     label.centerAlignText();
-    widget.addSpacer();
+    const small = clock ? clock[2].toUpperCase() : ticking || lines.until ? null : compact.unit;   // "PM", or what the number is
+    if (small) {
+      const unit = centered((row) => row.addText(small));
+      unit.font = Font.mediumSystemFont(9);
+      unit.textOpacity = 0.7;
+    }
+    box.addSpacer();
     return widget;
   }
 
-  // accessoryRectangular (and anything unrecognized): the fullest accessory
-  // layout — an icon+title line with the state's own glyph, then up to two
-  // lines of detail.
+  const leftRow = (build) => {
+    const row = widget.addStack();
+    row.centerAlignContent();
+    build(row);
+    row.addSpacer();
+    return row;
+  };
   widget.addSpacer();
-  const titleRow = widget.addStack();
-  titleRow.centerAlignContent();
-  const glyph = lines.glyph && SFSymbol.named(lines.glyph) ? lines.glyph : null;
-  if (glyph) {
-    const symbol = SFSymbol.named(glyph);
-    symbol.applyFont(Font.systemFont(13));
-    const image = titleRow.addImage(symbol.image);
-    image.imageSize = new Size(15, 15);
-    titleRow.addSpacer(5);
+  leftRow((row) => {
+    const glyph = lines.glyph && SFSymbol.named(lines.glyph) ? lines.glyph : null;
+    if (glyph) {
+      const symbol = SFSymbol.named(glyph);
+      symbol.applyFont(Font.semiboldSystemFont(13));
+      const image = row.addImage(symbol.image);
+      image.imageSize = new Size(14, 14);
+      row.addSpacer(5);
+    }
+    const title = row.addText(lines.title);
+    title.font = Font.semiboldSystemFont(15);
+    title.lineLimit = 1;
+    title.minimumScaleFactor = 0.75;
+  });
+
+  if (lines.until) {
+    widget.addSpacer(1);
+    leftRow((row) => {
+      for (const part of ["in", lines.until]) {
+        if (part !== "in") row.addSpacer(4);
+        const text = addTextOrLiveDate(row, part, true);
+        text.font = Font.mediumSystemFont(13);
+        text.lineLimit = 1;
+      }
+    });
   }
-  const title = titleRow.addText(lines.title);
-  title.font = Font.boldSystemFont(15);
-  title.lineLimit = 1;
-  title.minimumScaleFactor = 0.8;
-  titleRow.addSpacer();
+
+  const bar = lines.gauge && typeof widget.addProgress === "function";
+  if (bar) {
+    widget.addSpacer(4);
+    leftRow((row) => {
+      const progress = row.addProgress(clamp(lines.gauge.fraction, 0, 1) * 100, {
+        style: "linear",
+        progressColor: Color.white(),
+        trackColor: new Color("#ffffff", 0.25),
+        thickness: 3,
+      });
+      progress.size = new Size(140, 3);
+    });
+  }
 
   if (lines.subtitle) {
-    widget.addSpacer(2);
-    const subtitle = widget.addText(lines.subtitle);
-    subtitle.font = Font.systemFont(13);
-    subtitle.textOpacity = 0.85;
-    subtitle.lineLimit = 2;
-    subtitle.minimumScaleFactor = 0.9;
+    widget.addSpacer(bar ? 3 : 2);
+    leftRow((row) => {
+      const subtitle = row.addText(lines.subtitle);
+      subtitle.font = Font.systemFont(13);
+      subtitle.textOpacity = 0.7;
+      subtitle.lineLimit = lines.until || bar ? 1 : 2;
+      subtitle.minimumScaleFactor = 0.85;
+    });
   }
   widget.addSpacer();
   return widget;
@@ -3971,21 +4320,16 @@ function renderErrorWidget(settings, family = "small") {
   addIconTextRow(widget, icon(settings, "error"), "Widget error", primaryStyle(family));
   widget.addSpacer(4);
   addIconTextRow(widget, icon(settings, "retry"), "Open the script to reconfigure", secondaryStyle(family));
+  if (typeof widget.addRefreshButton === "function") {
+    widget.addSpacer(8);
+    widget.addRefreshButton("Try Again");
+  }
   widget.addSpacer();
   widget.refreshAfterDate = new Date(Date.now() + ERROR_RETRY_MINUTES * 60000);
   return widget;
 }
 
 // The two-row primary status, shared by every widget size.
-// Every state renders to exactly two lines: an icon+title line, then one
-// line of ambient/context info — using addMixedRow's colored pills for
-// whatever's the actual "data" (a date, a temperature, a countdown, a
-// distance) so it reads at a glance instead of blurring into the
-// surrounding plain text. A genuinely optional third line (an ambient
-// severe-weather note, or — for the three weather-forward states, on
-// "large" only — humidity/wind/sunset detail) is added separately in
-// renderWidget via addOptionalThirdLine below; every other state stays a
-// hard two lines.
 function addPrimaryRows(widget, model, settings, family, hasBackgroundImage) {
   const primary = withColor(
     primaryStyle(family),
@@ -4003,24 +4347,27 @@ function addPrimaryRows(widget, model, settings, family, hasBackgroundImage) {
   );
 
   switch (model.priority) {
-    // NWS's `headline` is a full run-on sentence ("Severe Thunderstorm
-    // Watch issued July 17 at 4:00PM CDT until..."), guaranteed to
-    // truncate under lineLimit: 1 — "Until 9:00 PM" from the alert's own
-    // `expires` timestamp is short and actually more useful at a glance.
     case "severe-weather":
       addIconTextRow(widget, icon(settings, "severeWeather"), model.alert.event ?? "Severe Weather Alert", primary);
       widget.addSpacer(4);
       addIconTextRow(widget, icon(settings, "thermometer"), formatAlertUntil(model.alert, settings), secondary);
       break;
 
-    // No icon on the temp pill here — the primary line already carries a
-    // weather-ish glyph (the rain cloud), and the *current* condition icon
-    // would often disagree with it anyway (it can't be raining yet, or
-    // this would be "weather" not "rain-incoming").
     case "rain-incoming":
-      addIconTextRow(widget, icon(settings, "rain"), formatRainCountdown(model.minutesUntilRain), primary);
+      addIconTextRow(widget, icon(settings, "rain"),
+        model.minutesUntilRain <= 1 ? "Rain starting now" : ["Rain in", minutesFromNow(model.minutesUntilRain)], primary);
       widget.addSpacer(6);
       addMixedRow(widget, [{ framedPill: temperaturePillText(model.weather, settings), color: PILL_COLORS.temperature }], secondary);
+      break;
+
+    case "leave-by":
+      addIconTextRow(widget, icon(settings, "leaveBy"),
+        model.minutesUntilLeave <= 0 ? "Leave now" : ["Leave in", minutesFromNow(model.minutesUntilLeave)], primary);
+      widget.addSpacer(6);
+      addMixedRow(widget, [
+        { pill: `${model.travelEstimate.minutes} min drive`, color: leaveByPillColor(model.minutesUntilLeave) },
+        `· ${model.event.title}`,
+      ], secondary);
       break;
 
     case "high-value-event":
@@ -4035,10 +4382,6 @@ function addPrimaryRows(widget, model, settings, family, hasBackgroundImage) {
       addMixedRow(widget, eventCountdownSegments(model), secondary);
       break;
 
-    // A generic, freeform message from any Shortcut you build (see
-    // Live Context Bridge.js's "message" type) — subtitle is optional, so
-    // this is the one state that may render as a single line rather than
-    // the usual two.
     case "custom-message":
       addIconTextRow(widget, customMessageIcon(settings, model.message), model.message.title, primary);
       if (model.message.subtitle) {
@@ -4047,12 +4390,37 @@ function addPrimaryRows(widget, model, settings, family, hasBackgroundImage) {
       }
       break;
 
-    // No countdown here — the point is you've already arrived, so a "clock"
-    // row would be showing a number nobody needs anymore.
     case "event-arrival":
       addIconTextRow(widget, icon(settings, "arrival"), `Welcome to ${model.event.title}!`, primary);
       widget.addSpacer(4);
       addIconTextRow(widget, icon(settings, "arrivalLocation"), model.event.location, secondary);
+      break;
+
+    case "commute-home":
+      addIconTextRow(widget, icon(settings, "commuteHome"), "Commute Home", primary);
+      widget.addSpacer(6);
+      addMixedRow(widget, [
+        { pill: `~${model.commute.minutes} min`, color: PILL_COLORS.distance },
+        `· ${formatDistance(model.commute.distanceMeters, settings)}`,
+      ], secondary);
+      break;
+
+    case "event-weather": {
+      const { kind, chance, temp: degrees } = model.eventWeather;
+      addIconTextRow(widget, headlineIcon(settings, model), accessoryLines(model, settings).title, primary);
+      widget.addSpacer(6);
+      addMixedRow(widget, [
+        { pill: kind === "rain" ? `${chance}%` : `${degrees}°`, color: kind === "rain" ? PILL_COLORS.rainLater : PILL_COLORS.warmSwing },
+        `at ${formatClockTime(model.eventWeather.event.startDate, settings)}`,
+      ], secondary);
+      break;
+    }
+
+    // Both titles named, so you know which two things to untangle without opening the calendar first.
+    case "conflict":
+      addIconTextRow(widget, icon(settings, "conflict"), `Double-booked ${formatClockTime(model.conflict.at, settings)}`, primary);
+      widget.addSpacer(6);
+      addMixedRow(widget, [`${model.conflict.first.title} · ${model.conflict.second.title}`], secondary);
       break;
 
     case "commute":
@@ -4064,10 +4432,6 @@ function addPrimaryRows(widget, model, settings, family, hasBackgroundImage) {
       ], secondary);
       break;
 
-    // "At Work · since 9:02 AM", not "Near Work · 422 ft away" — inside
-    // the radius, a distance is noise at best and wrong-feeling at worst
-    // (the geocoded address pin can easily sit a few hundred feet from
-    // where you actually are within the same building/lot).
     case "geofence":
       addIconTextRow(widget, icon(settings, "geofence"), `At ${model.geofence.label}`, primary);
       widget.addSpacer(6);
@@ -4077,15 +4441,32 @@ function addPrimaryRows(widget, model, settings, family, hasBackgroundImage) {
     case "battery":
       addIconTextRow(widget, batteryIcon(settings, model.battery.level), "Battery Low", primary);
       widget.addSpacer(6);
-      addMixedRow(widget, [{ pill: `${Math.round(model.battery.level * 100)}%`, color: PILL_COLORS.battery }, "— charge soon"], secondary);
+      addMixedRow(widget, [{ pill: `${Math.round(model.battery.level * 100)}%`, color: PILL_COLORS.battery }, "charge soon"], secondary);
       break;
 
-    // No icon on the temp pill — the primary line already shows this
-    // exact condition icon; repeating it here was a literal duplicate.
     case "weather":
       addIconTextRow(widget, weatherIcon(settings, model.weather), describeWeather(model.weather), primary);
       widget.addSpacer(6);
-      addMixedRow(widget, [{ framedPill: temperaturePillText(model.weather, settings), color: PILL_COLORS.temperature }], secondary);
+      addMixedRow(widget, [
+        { framedPill: temperaturePillText(model.weather, settings), color: PILL_COLORS.temperature },
+        ...(weatherStaleSuffix(model.weather) ? [weatherStaleSuffix(model.weather).replace(/^ · /, "· ")] : []),
+      ], secondary);
+      break;
+
+    case "sunset":
+      addIconTextRow(widget, icon(settings, "sunset"),
+        ["Sunset in", getSunTimes(model.weather)?.sunset ?? minutesFromNow(model.sunsetMinutes)], primary);
+      widget.addSpacer(6);
+      addMixedRow(widget, [describeSunset(model.sunsetMinutes, model.weather, settings)], secondary);
+      break;
+
+    case "rain-later":
+      addIconTextRow(widget, icon(settings, "umbrella"), "Rain Later Today", primary);
+      widget.addSpacer(6);
+      addMixedRow(widget, [
+        { pill: `${model.rainLater.chance}%`, color: PILL_COLORS.rainLater },
+        `· around ${formatClockTime(new Date(model.rainLater.time), settings)}`,
+      ], secondary);
       break;
 
     case "air-quality":
@@ -4098,9 +4479,12 @@ function addPrimaryRows(widget, model, settings, family, hasBackgroundImage) {
       break;
 
     case "uv":
-      addIconTextRow(widget, icon(settings, "uv"), "Very High UV Today", primary);
+      addIconTextRow(widget, icon(settings, "uv"), "High UV Right Now", primary);
       widget.addSpacer(6);
-      addMixedRow(widget, [{ pill: `UV ${model.uvIndex}`, color: PILL_COLORS.uv }, "· wear sunscreen"], secondary);
+      addMixedRow(widget, [
+        { pill: `UV ${model.uvIndex}`, color: PILL_COLORS.uv },
+        `· ${describeUvTrend(model.uvIndex, model.uvPeak, settings).toLowerCase()}`,
+      ], secondary);
       break;
 
     case "temp-swing": {
@@ -4115,15 +4499,11 @@ function addPrimaryRows(widget, model, settings, family, hasBackgroundImage) {
     }
 
     case "holiday":
-      addIconTextRow(widget, icon(settings, "holiday"), `Happy ${model.holiday}!`, primary);
+      addIconTextRow(widget, holidayIcon(settings, model.holiday), holidayWords(model.holiday), primary);
       widget.addSpacer(6);
       addMixedRow(widget, [{ framedPill: temperaturePillText(model.weather, settings), color: PILL_COLORS.temperature, icon: weatherIcon(settings, model.weather) }], secondary);
       break;
 
-    // Names are plain text, not pills — a person's name isn't "data" the
-    // way a date or temperature is, so a colored badge around it would just
-    // look arbitrary. Large gets one line per name since a birthday list is
-    // exactly the case worth a few extra lines for.
     case "birthdays": {
       const isSingle = model.contactBirthdays.length === 1;
       addIconTextRow(widget, icon(settings, "gift"), isSingle ? "Birthday Today" : `${model.contactBirthdays.length} Birthdays Today`, primary);
@@ -4147,9 +4527,6 @@ function addPrimaryRows(widget, model, settings, family, hasBackgroundImage) {
       break;
     }
 
-    // Fed in from a Shortcuts automation (see MARK: - Shortcuts Bridge) —
-    // Scriptable has no Health app API of its own, so this data can only
-    // ever exist if a Shortcut is actually feeding it in.
     case "steps": {
       addIconTextRow(widget, icon(settings, "steps"), "Today's Steps", primary);
       widget.addSpacer(6);
@@ -4164,8 +4541,6 @@ function addPrimaryRows(widget, model, settings, family, hasBackgroundImage) {
       break;
     }
 
-    // Also Shortcuts-fed — a single decimal hours figure from last night's
-    // Health sleep data.
     case "sleep": {
       const hours = Math.floor(model.hours);
       const minutes = Math.round((model.hours - hours) * 60);
@@ -4179,10 +4554,6 @@ function addPrimaryRows(widget, model, settings, family, hasBackgroundImage) {
       break;
     }
 
-    // Also Shortcuts-fed — today's Activity rings. Each ring is
-    // independently optional (see handleActivity in Live Context
-    // Bridge.js), so only the pills for whichever rings actually came
-    // through get shown.
     case "activity": {
       const { exerciseMinutes, standHours, activeCalories } = model.activity;
       const segments = [];
@@ -4195,19 +4566,12 @@ function addPrimaryRows(widget, model, settings, family, hasBackgroundImage) {
       break;
     }
 
-    // Every ticker is its own pill (green up, red down, gray flat) on one
-    // shared line — keeps multiple tickers to two lines total regardless
-    // of family.
     case "stocks":
       addIconTextRow(widget, icon(settings, "stocks"), "Markets Closed", primary);
       widget.addSpacer(6);
       addMixedRow(widget, model.stockQuotes.map((quote) => ({ pill: formatStockQuote(quote), color: stockPillColor(quote) })), secondary);
       break;
 
-    // Also Shortcuts-fed, and deliberately the lowest priority of all (see
-    // buildWidgetModel) — genuinely ambient info shown only when nothing
-    // else has anything to say. artist is optional, so this may render as
-    // a single line.
     case "now-playing":
       addIconTextRow(widget, icon(settings, "nowPlaying"), model.nowPlaying.title, primary);
       if (model.nowPlaying.artist) {
@@ -4225,9 +4589,6 @@ function addPrimaryRows(widget, model, settings, family, hasBackgroundImage) {
       if (isBirthday) {
         addIconTextRow(widget, icon(settings, "gift"), `Happy Birthday, ${settings.user.name}!`, primary);
       } else {
-        // No icon on the greeting itself — the weather glyph already shows
-        // once, inside the temperature pill on the line below; putting it
-        // here too was the same piece of information rendered twice.
         addMixedRow(widget, [`${getGreeting()}, ${settings.user.name}`], primary);
       }
       widget.addSpacer(6);
@@ -4236,36 +4597,19 @@ function addPrimaryRows(widget, model, settings, family, hasBackgroundImage) {
   }
 }
 
-// Shared by "event" and "high-value-event": "In [pill] · ~N min away" (the
-// travel estimate only appears when it's actually enabled and available).
 function eventCountdownSegments(model) {
-  const segments = ["In", { pill: formatCountdownValue(model.event.startDate), color: PILL_COLORS.countdown }];
+  const segments = ["In", { pill: model.event.startDate, color: PILL_COLORS.countdown }];
   const travel = formatTravelEstimate(model.travelEstimate).replace(/^ · /, "");
   if (travel) segments.push(travel);
   return segments;
 }
 
-// The default view's second line: "It's [JUL] [10] and [86°F]", trimmed
-// down to whichever of date/weather are actually enabled/available. On
-// mornings the temperature pill also carries today's forecast high
-// ("86°F ↑96°") — the morning-briefing behavior.
+// The default view's second line.
 function addDefaultSubtitleRow(widget, weather, settings, style, todayHighText) {
-  // The whole-widget fallback URL (see resolveWidgetURL) sends the default
-  // view to Weather, which is wrong for the date badge specifically — so
-  // it gets its own tap target here instead of inheriting that fallback.
   const tapEnabled = settings.behavior.tapToOpenEnabled;
   const showDate = settings.behavior.showDate;
 
   const tempText = weather ? temperaturePillText(weather, settings, todayHighText) : null;
-  // "Feels 92°F" (or "86°F ↑96°" from the morning briefing, or both
-  // combined) is well over double the length of a plain "86°F" — enough
-  // to overflow the line once joined with "It's ... and ..." and the date
-  // badge. Rather than spill onto a third line for what's still one piece
-  // of information, this row shrinks a bit and drops the temperature
-  // pill's weather icon specifically for the enriched case — the icon was
-  // redundant there anyway (the "Feels"/arrow wording and the pill's own
-  // color already say "this isn't the plain reading"), so dropping it
-  // recovers width instead of just needing more of it.
   const isEnrichedTemp = tempText && tempText !== formatTemperature(weather, settings);
   const rowStyle = isEnrichedTemp ? scaledStyle(style, 0.88) : style;
 
@@ -4285,24 +4629,16 @@ function addDefaultSubtitleRow(widget, weather, settings, style, todayHighText) 
   if (tempSegment) {
     if (segments.length > 0) segments.push("and");
     segments.push(tempSegment);
+    const stale = weatherStaleSuffix(weather);
+    if (stale) segments.push(stale.replace(/^ · /, "· "));
   }
   if (segments.length === 0) {
-    // A missing API key gets an actionable message rather than a generic
-    // "unavailable" — it's the single most common reason weather never
-    // shows, and a bare "unavailable" reads like a transient outage the
-    // user should wait out rather than a setup step they should take.
-    segments.push(!hasApiKey(settings) ? "Add a weather API key in settings" : "Weather unavailable");
+    segments.push("Weather unavailable");
   }
 
   addMixedRow(widget, segments, rowStyle);
 }
 
-// The default view's small-only layout — three short, plain lines
-// ("Night Ty" / "Jul 11th" / "86°F ☁️") instead of the pill-based
-// medium/large layout above. Small has roughly 150pt of width — not
-// enough for an icon + full greeting + date badges + a framed temperature
-// pill on one line — so this uses no pills at all. Medium and large are
-// untouched by this function.
 function renderSmallDefaultView(widget, model, settings, primary, secondary) {
   addMixedRow(widget, [`${getShortGreeting()} ${settings.user.name}`], primary);
 
@@ -4318,17 +4654,10 @@ function renderSmallDefaultView(widget, model, settings, primary, secondary) {
     addIconTextRow(widget, weatherIcon(settings, model.weather), formatTemperature(model.weather, settings), secondary);
   } else if (!hasSecondLine) {
     widget.addSpacer(4);
-    addMixedRow(widget, [!hasApiKey(settings) ? "Add API key in settings" : "Weather unavailable"], secondary);
+    addMixedRow(widget, ["Weather unavailable"], secondary);
   }
 }
 
-// The one deliberately-optional third line. A severe alert that's past its
-// prominent window (see buildWidgetModel) always wins this slot — safety
-// beats ambient detail — and shows on medium/large; small genuinely has no
-// room for a third line at all. Otherwise, only the three states where
-// weather is already the whole point (weather, rain-incoming, default) get
-// humidity/wind/sunset detail here, and only on "large". Every other state
-// (event, battery, geofence, ...) stays a hard two lines.
 function addOptionalThirdLine(widget, model, settings, family, hasBackgroundImage) {
   const style = withColor(
     tertiaryStyle(family),
@@ -4353,14 +4682,8 @@ function addOptionalThirdLine(widget, model, settings, family, hasBackgroundImag
   addIconTextRow(widget, icon(settings, "wind"), detail, style);
 }
 
-// Large has room for a short agenda beneath the primary content (any
-// state, not just events — see renderWidget's gate). Excludes whatever
-// event is already shown as primary by identifier rather than assuming
-// it's always model.events[0] — with "high-value-event", the featured
-// event comes from a separate, wider-window keyword search and may not be
-// the same one that's first in the normal-lookahead list.
 function addAgendaRows(widget, model, settings, family, hasBackgroundImage) {
-  const upcoming = model.events.filter((event) => event.identifier !== model.event?.identifier).slice(0, 3);
+  const upcoming = model.events.filter((event) => event.identifier !== model.event?.identifier).slice(0, currentDuoLayout ? 5 : 3);
   if (upcoming.length === 0) return;
 
   const tertiary = withColor(
@@ -4373,24 +4696,43 @@ function addAgendaRows(widget, model, settings, family, hasBackgroundImage) {
   widget.addSpacer(8);
   addIconTextRow(widget, icon(settings, "agenda"), "Coming up", tertiary);
   for (const event of upcoming) {
-    addIconTextRow(widget, icon(settings, "calendar"), `${event.title} · ${formatCountdown(event.startDate)}`, tertiary);
+    // Each event opens Calendar at its own time (instead of the whole widget's tap).
+    const url = settings.behavior.tapToOpenEnabled ? calendarURL(event.startDate) : null;
+    addIconTextRow(widget, icon(settings, "calendar"), `${event.title} · ${formatClockTime(event.startDate, settings)}`, tertiary, url);
+  }
+}
+
+// MARK: - Widget Actions
+const LAST_GOOD_RENDER_KEY = "lastGoodRender";
+let renderFailed = false;
+
+async function handleWidgetAction(action, settings) {
+  const id = String(action?.id ?? "");
+  try {
+    if (id === "refresh-weather") {
+      clearCacheEntry(WEATHER_CACHE_KEY);
+      clearCacheEntry(FORECAST_CACHE_KEY);
+    } else if (id === "commute-skip") {
+      setCommuteSkippedToday(true);
+    } else if (id.startsWith("birthday-done:")) {
+      markBirthdaysDone(id.slice("birthday-done:".length).split("|").filter(Boolean));
+    } else if (id.startsWith("reminder-done:")) {
+      const target = id.slice("reminder-done:".length);
+      const reminder = (await fetchDueReminders(settings)).find((r) => r.identifier === target)
+        ?? (await fetchChecklist(50)).find((r) => r.identifier === target);
+      if (reminder) {
+        reminder.isCompleted = true;
+        reminder.save();
+      }
+    }
+  } catch (e) {
+    console.warn(`Widget action ${id} failed (${e.message}).`);
   }
 }
 
 // MARK: - Tap to Open
 
-// Confidence varies a lot by scheme here. calshow: and Apple's maps://
-// query format are both documented by Apple and used throughout this
-// project's own research, so those are solid. weather:// and stocks:// are
-// real and widely relied upon by the Shortcuts/widget community, but
-// undocumented by Apple and unable to target anything more specific than
-// "open the app" — weather:// can't jump to a particular city, and
-// stocks:// only accepts a ticker by convention, not by any published
-// spec. Battery, holiday, and reminders have no known reliable deep link
-// at all, so those states just leave the widget non-interactive, same as
-// before this feature existed, rather than guessing at something that
-// might silently misfire.
-const APPLE_EPOCH_OFFSET_SECONDS = 978307200; // seconds between the Unix epoch (1970) and Apple's reference date (2001), which calshow: expects
+const APPLE_EPOCH_OFFSET_SECONDS = 978307200; // seconds between the Unix epoch
 
 function calendarURL(date) {
   const appleEpochSeconds = Math.round(date.getTime() / 1000) - APPLE_EPOCH_OFFSET_SECONDS;
@@ -4401,12 +4743,6 @@ function mapsURL(coords, label) {
   return `maps://?ll=${coords.latitude},${coords.longitude}&q=${encodeURIComponent(label)}`;
 }
 
-// Tapping runs a named Shortcut instead of opening an app — e.g. a "Low
-// Power Mode" shortcut for battery, since Scriptable itself has no API to
-// toggle system settings directly but Shortcuts does. The name has to
-// match a real Shortcut exactly (case-sensitive) or iOS just silently
-// does nothing when tapped — there's no way to verify a name exists from
-// here, only Diagnostics can remind you what's currently configured.
 function shortcutURL(name) {
   return `shortcuts://run-shortcut?name=${encodeURIComponent(name)}`;
 }
@@ -4415,51 +4751,46 @@ function resolveWidgetURL(settings, model) {
   if (!settings.behavior.tapToOpenEnabled) return null;
 
   switch (model.priority) {
+    case "leave-by":
+      return model.travelEstimate?.coords
+        ? mapsURL(model.travelEstimate.coords, model.event.title)
+        : calendarURL(model.event.startDate);
     case "high-value-event":
     case "event":
     case "event-arrival":
       return calendarURL(model.event.startDate);
-    // Birthdays live on a Calendar under the hood, so "today" is the
-    // closest sensible destination even without a specific event to open.
     case "birthdays":
       return calendarURL(new Date());
     case "geofence":
       return model.geofence.coords ? mapsURL(model.geofence.coords, model.geofence.label) : null;
     case "commute":
       return mapsURL(model.commute.coords, "Work");
+    case "commute-home":
+      return mapsURL(model.commute.coords, "Home");
+    case "conflict":
+      return calendarURL(model.conflict.at);
+    case "event-weather":
+      return calendarURL(model.eventWeather.event.startDate);
     case "stocks":
-      // The symbol comes from Yahoo's response, not the user's settings —
-      // encoded like every other interpolated URL piece in this file.
       return model.stockQuotes?.[0]?.symbol ? `stocks://${encodeURIComponent(model.stockQuotes[0].symbol)}` : "stocks://";
     case "battery":
       return settings.behavior.batteryShortcutName ? shortcutURL(settings.behavior.batteryShortcutName) : null;
     case "severe-weather":
     case "rain-incoming":
     case "weather":
+    case "rain-later":
+    case "sunset":
     case "air-quality":
     case "uv":
     case "temp-swing":
     case "default":
       return "weather://";
     default:
-      // holiday, reminders, steps, sleep, activity, now-playing,
-      // custom-message: no single reliable deep link exists for any of
-      // these (Health and Music both lack a documented, dependable custom
-      // URL scheme in Scriptable, and a custom message's destination is
-      // unknowable by definition), so they stay non-interactive.
       return null;
   }
 }
 
-// Whether the dark background slot should be used right now. Unlike
-// isWindDownTime's sunset-to-fixed-hour shape (a bedtime window doesn't
-// need to track actual sunrise), this tracks true sunset-to-sunrise when
-// enabled, since that's the shape iOS's own Dark Mode "Automatic" schedule
-// defaults to — the closer match for what this is standing in for.
-// `weather` is optional — only needed when darkBackgroundUseSunset is on;
-// returns false (not the fixed-hour fallback) when it's unavailable, since
-// silently guessing wrong here means showing the wrong photo outright, not
-// just a missing enhancement.
+// Whether the dark background slot should be used right now.
 function isDarkBackgroundTime(settings, weather) {
   if (!settings.behavior.darkBackgroundUseSunset) {
     const { darkBackgroundStartHour: start, darkBackgroundEndHour: end } = settings.behavior;
@@ -4474,11 +4805,18 @@ function isDarkBackgroundTime(settings, weather) {
   return now >= sunTimes.sunset || now < sunTimes.sunrise;
 }
 
-// Picks which background slot to load, if any. Prefers whichever variant
-// matches the current schedule, but falls back to the other slot if only
-// one has actually been set up — showing *a* custom background beats
-// showing none just because the "wrong" one for right now is the only one
-// configured.
+function nextBackgroundSwap(settings, weather, now = Date.now()) {
+  const b = settings.behavior;
+  if (b.glassEdge !== "night" && (!b.backgroundImageEnabled || !b.darkBackgroundImageEnabled)) return null;
+  const sun = b.darkBackgroundUseSunset ? getSunTimes(weather) : null;
+  if (b.darkBackgroundUseSunset && !sun) return null;
+  const edges = sun
+    ? [sun.sunrise.getTime(), sun.sunset.getTime()]
+    : [b.darkBackgroundStartHour, b.darkBackgroundEndHour].map((h) => new Date(now).setHours(h, 0, 0, 0));
+  return Math.min(...edges.map((t) => (t > now ? t : t + 86400000)));
+}
+
+// Picks which background slot to load, if any.
 function selectedBackgroundVariant(settings, weather) {
   const { backgroundImageEnabled, darkBackgroundImageEnabled } = settings.behavior;
   const wantsDark = isDarkBackgroundTime(settings, weather);
@@ -4490,17 +4828,429 @@ function selectedBackgroundVariant(settings, weather) {
   return null;
 }
 
+// MARK: - Headline Helpers
+
+function isGreetingHour(settings, date = new Date()) {
+  const { greetingStartHour: start, greetingEndHour: end } = settings.behavior;
+  const hour = date.getHours();
+  return start <= end ? hour >= start && hour < end : hour >= start || hour < end;
+}
+
+// Which library icon fronts a state's headline.
+const HEADLINE_ICONS = {
+  "severe-weather": "severeWeather",
+  "leave-by": "leaveBy",
+  "high-value-event": "highValue",
+  "rain-incoming": "rain",
+  "event-arrival": "arrival",
+  event: "calendar",
+  commute: "commute",
+  "commute-home": "commuteHome",
+  conflict: "conflict",
+  geofence: "geofence",
+  "rain-later": "umbrella",
+  "air-quality": "airQuality",
+  uv: "uv",
+  sunset: "sunset",
+  holiday: "holiday",
+  birthdays: "gift",
+  reminders: "reminderDue",
+  steps: "steps",
+  sleep: "sleep",
+  activity: "activity",
+  stocks: "stocks",
+  "now-playing": "nowPlaying",
+};
+
+function headlineIcon(settings, model) {
+  switch (model.priority) {
+    case "battery": return batteryIcon(settings, model.battery.level);
+    case "weather": return weatherIcon(settings, model.weather);
+    case "temp-swing": return icon(settings, model.tempSwing.delta < 0 ? "tempColder" : "tempWarmer");
+    case "event-weather": return icon(settings, model.eventWeather.kind === "rain" ? "umbrella" : "tempWarmer");
+    case "custom-message": return customMessageIcon(settings, model.message);
+    case "holiday": return holidayIcon(settings, model.holiday);
+    default: {
+      const key = HEADLINE_ICONS[model.priority];
+      return key ? icon(settings, key) : null;
+    }
+  }
+}
+
+// MARK: - Glance Layout
+
+function glanceStyle(size, bold, color, settings, hasBackgroundImage) {
+  return withColor(
+    { size, iconSize: size, font: bold ? Font.semiboldSystemFont(size) : Font.systemFont(size) },
+    color,
+    resolvedTextShadow(settings, hasBackgroundImage),
+    resolvedPillTextColor(settings, hasBackgroundImage),
+    resolvedPillTextShadow(settings, hasBackgroundImage)
+  );
+}
+
+// What leads the left column.
+function glanceLead(model, settings) {
+  if (model.priority !== "default") {
+    const lines = accessoryLines(model, settings);
+    // The temperature has its own spot, so a headline with nothing else to add gets the day's range.
+    if (model.weather && model.forecast && lines.subtitle === formatTemperature(model.weather, settings)) {
+      lines.subtitle = `High ${Math.round(model.forecast.todayHigh)}° · Low ${Math.round(model.forecast.todayLow)}°`;
+    }
+    const reminder = model.priority === "reminders" ? model.dueReminders?.[0] : null;
+    return {
+      icon: headlineIcon(settings, model),
+      text: lines.title,
+      until: lines.until,
+      detail: lines.until ? null : lines.subtitle,
+      eventId: model.event?.identifier ?? model.conflict?.second?.identifier,
+      gauge: lines.gauge,
+      rings: lines.rings,
+      skipCommute: model.priority === "commute" || model.priority === "commute-home",
+      action: reminder?.identifier ? { title: `Mark ${reminder.title} done`, id: `reminder-done:${reminder.identifier}` } : null,
+      check: model.priority === "birthdays" && model.contactBirthdays?.length ? birthdayCheckRow(model.contactBirthdays) : null,
+    };
+  }
+  if (isGreetingHour(settings)) {
+    const name = settings.user.name && settings.user.name !== "there" ? `, ${settings.user.name}` : "";
+    return { icon: null, text: `${getGreeting()}${name}`, greeting: true };
+  }
+  const next = (model.todaySchedule ?? [])[0];
+  return next
+    ? { icon: icon(settings, "calendar"), text: next.title, until: next.startDate, eventId: next.identifier }
+    : { icon: null, text: "Nothing else today" };
+}
+
+// The icon row: today's next event the headline isn't already about, then the runner-up cards.
+const LEAD_TINTS = {
+  "high-value-event": "#8ab4ff", event: "#8ab4ff", conflict: "#8ab4ff", "event-weather": "#8ab4ff",
+  "rain-incoming": "#5ac8fa", "rain-later": "#5ac8fa", weather: "#5ac8fa", "temp-swing": "#5ac8fa",
+  "severe-weather": "#ff453a", battery: "#ffd60a", uv: "#ffd60a", sunset: "#ff9f0a", "air-quality": "#bf5af2",
+  reminders: "#ff9f0a", holiday: "#ff6482", birthdays: "#ff6482", activity: "#a6ff00", steps: "#a6ff00",
+  sleep: "#bf5af2", stocks: "#30d158", "now-playing": "#ff6482",
+};
+
+function leadTint(priority) {
+  return LEAD_TINTS[priority] ? new Color(LEAD_TINTS[priority]) : null;
+}
+
+function glanceItems(model, settings, lead, limit, skipEvents = false) {
+  const chips = (model.secondaryCards ?? []).map((card) => {
+    if (card.priority === "birthdays" && card.contactBirthdays?.length) return birthdayCheckRow(card.contactBirthdays);
+    const lines = accessoryLines(card, settings);
+    return { icon: headlineIcon(settings, card), text: lines.inline ?? lines.title, eventId: card.event?.identifier };
+  });
+  const taken = new Set([lead.eventId, ...chips.map((chip) => chip.eventId)].filter(Boolean));
+  const next = skipEvents ? null : (model.todaySchedule ?? []).find((event) => !taken.has(event.identifier));
+  const items = next
+    ? [{ icon: icon(settings, "calendar"), text: `${next.title} · ${formatClockTime(next.startDate, settings)}` }, ...chips]
+    : chips;
+  return items.slice(0, limit);
+}
+
+function renderGlanceWidget(widget, model, settings, family, hasBackgroundImage) {
+  const previousAlignment = currentTextAlignment;
+  currentTextAlignment = "left";
+  try {
+    const k = fontScale(family);
+    const primary = resolvedPrimaryColor(settings, hasBackgroundImage);
+    const secondary = resolvedSecondaryColor(settings, hasBackgroundImage);
+    const style = (size, bold, color) => glanceStyle(Math.round(size * k), bold, color, settings, hasBackgroundImage);
+    const header = { ...style(13, false, secondary), font: Font.mediumSystemFont(Math.round(13 * k)) };
+    const headline = style(22, true, primary);
+    const body = style(15, false, primary);
+    const quiet = style(13, false, secondary);
+    const alert = style(12, false, PILL_COLORS.sunset);
+    const small = family === "small";
+    const weather = model.weather;
+    const lead = glanceLead(model, settings);
+
+    const columns = small ? null : widget.addStack();
+    if (columns) columns.centerAlignContent();
+    const left = columns ? columns.addStack() : widget;
+    if (columns) {
+      left.layoutVertically();
+      left.spacing = 2;
+    }
+
+    const date = new Intl.DateTimeFormat(settings.user.locale, small
+      ? { weekday: "short", month: "short", day: "numeric" }
+      : { weekday: "long", month: "short", day: "numeric" }).format(new Date());
+    addIconTextRow(left, null, date, header);
+    left.addSpacer(3);
+    const tint = model.priority === "holiday" ? new Color(holidayLook(model.holiday).tint) : leadTint(model.priority);
+    const actions = settings.behavior.widgetActionsEnabled !== false;
+    const tappable = (row) => {
+      if (actions && lead.action && typeof row?.setAction === "function") row.setAction(lead.action.title, { id: lead.action.id });
+    };
+    tappable(addIconTextRow(left, lead.icon && tint ? { ...lead.icon, tint } : lead.icon, lead.text, headline));
+    const ringsOn = lead.rings && settings.behavior.progressBarsEnabled !== false && typeof left.addProgress === "function";
+    if (ringsOn) addRingsRow(left, lead.rings, k, small);  // Scriptable 1.8 rings instead of the "32m exercise · ..." line
+    else if (lead.until) addIconTextRow(left, null, ["in", lead.until], body);
+    else if (lead.check) {
+      const checkRow = addIconTextRow(left, lead.check.icon, lead.check.text, quiet);
+      if (actions && typeof checkRow?.setAction === "function") checkRow.setAction(lead.check.action.title, { id: lead.check.action.id });
+    }
+    else if (lead.detail) tappable(addIconTextRow(left, null, lead.detail, quiet));
+    // Rain on its way (or falling): the next two hours instead of a bar.
+    const rainChart = ["rain-incoming", "weather"].includes(model.priority) && rainHasAny(model.rainNext)
+      && settings.behavior.progressBarsEnabled !== false;
+    if (rainChart || lead.gauge) left.addSpacer(4);
+    if (rainChart) addRainChart(left, model.rainNext, k, new Color(secondary.hex, 0.3));
+    // Scriptable 1.8's native bar, for cards that measure something.
+    else if (lead.gauge && settings.behavior.progressBarsEnabled !== false && typeof left.addProgress === "function") {
+      addAlignedRow(left, (row) => {
+        const bar = row.addProgress(clamp(lead.gauge.fraction, 0, 1) * 100, {
+          style: "linear",
+          progressColor: tint ?? primary,
+          trackColor: new Color(secondary.hex, 0.3),
+          thickness: 3,
+        });
+        bar.size = new Size(Math.round((small ? 96 : 110) * k), 3);
+      });
+    }
+
+    if (small) {
+      if (weather) {
+        const high = model.todayHighText ? ` ${model.todayHighText}` : "";
+        addIconTextRow(left, weatherIcon(settings, weather), `${Math.round(weather.main.temp)}°${high}${weatherStaleSuffix(weather)}`, quiet);
+      }
+      if (model.ambientAlert) addIconTextRow(left, icon(settings, "severeWeather"), model.ambientAlert, alert);
+      return;
+    }
+
+    const agendaBelow = family === "large" && settings.behavior.largeAgendaEnabled && model.priority !== "severe-weather";
+    const items = glanceItems(model, settings, lead, family === "large" ? 2 : 1, agendaBelow);
+    if (items.length) {
+      left.addSpacer(6);
+      items.forEach((item) => {
+        const itemRow = addIconTextRow(left, item.icon, item.text, quiet);
+        if (item.action && actions && typeof itemRow?.setAction === "function") itemRow.setAction(item.action.title, { id: item.action.id });
+      });
+    }
+
+    // The weather column.
+    if (weather) {
+      columns.addSpacer(10);
+      const divider = columns.addStack();
+      divider.size = new Size(1, Math.round(64 * k));
+      divider.backgroundColor = new Color("#8e8e93", 0.35);
+      columns.addSpacer(12);
+      const right = columns.addStack();
+      right.layoutVertically();
+      right.size = new Size(Math.round(80 * k), 0);
+      // Tap the weather to fetch it fresh (Scriptable 1.8 widget action).
+      if (actions && typeof right.setAction === "function") right.setAction("Refresh weather", { id: "refresh-weather" });
+      const centered = (build) => {
+        const row = right.addStack();
+        row.addSpacer();
+        build(row);
+        row.addSpacer();
+      };
+      centered((row) => addIconCell(row, weatherIcon(settings, weather), primary, Math.round(20 * k)));
+      centered((row) => addPlainTextSegment(row, `${Math.round(weather.main.temp)}°`, style(34, true, primary)));
+      centered((row) => addPlainTextSegment(row, model.todayHighText ?? shortWeather(weather), quiet));
+      const stale = weatherStaleSuffix(weather).replace(/^ · /, "");
+      if (stale) centered((row) => addPlainTextSegment(row, stale, alert));
+      if (model.ambientAlert) {
+        centered((row) => {
+          const label = row.addText(model.ambientAlert);
+          label.font = alert.font;
+          label.textColor = alert.color;
+          label.lineLimit = 2;
+          label.minimumScaleFactor = 0.7;
+          label.centerAlignText();
+        });
+      }
+    }
+
+    if (currentDuoLayout) addDuoExtras(widget, model, settings, k, style, quiet, primary, rainChart);
+    if (family === "large" && settings.behavior.reminderChecklistEnabled !== false) addChecklistRows(widget, model, settings, quiet);
+
+    if (family === "large" && settings.behavior.largeAgendaEnabled && model.priority !== "severe-weather") {
+      addAgendaRows(widget, model, settings, family, hasBackgroundImage);
+    }
+  } finally {
+    currentTextAlignment = previousAlignment;
+  }
+}
+
+// MARK: - Minimal Layout
+
+const MINIMAL_EVENT_MINUTES = 60; // how close an event has to be before it shows
+const MINIMAL_SKIPS = new Set(["high-value-event", "conflict", "geofence", "sunset", "uv", "steps", "sleep", "activity", "stocks", "now-playing", "temp-swing"]);
+
+// The full moon nearest a date (Meeus, Astronomical Algorithms).
+function nearestFullMoon(date) {
+  const k = Math.round((date / 86400000 + 2440587.5 - 2451550.09766) / 29.530588861 - 0.5) + 0.5;
+  const rad = (degrees) => (degrees * Math.PI) / 180;
+  const sun = rad(2.5534 + 29.1053567 * k), moon = rad(201.5643 + 385.81693528 * k), node = rad(160.7108 + 390.67050284 * k);
+  const julian = 2451550.09766 + 29.530588861 * k - 0.40614 * Math.sin(moon) + 0.17302 * Math.sin(sun)
+    + 0.01614 * Math.sin(2 * moon) + 0.01043 * Math.sin(2 * node) + 0.00734 * Math.sin(moon - sun);
+  return new Date((julian - 2440587.5) * 86400000);
+}
+
+// Small surprises for an otherwise empty widget: { glyph, title, detail } or null.
+function littleMoment(settings, weather, now = new Date()) {
+  if (settings.behavior.littleMomentsEnabled === false) return null;
+  const hour = now.getHours(), day = `${now.getMonth() + 1}/${now.getDate()}`;
+  if (hour >= 18) {
+    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    if (Math.abs(nearestFullMoon(midnight) - midnight) <= 12 * 3600000) return { glyph: "moonphase.full.moon", title: "Full moon tonight", detail: "Go look up." };
+  }
+  if (day === "12/31" && hour >= 17) return { glyph: "sparkles", title: `Last night of ${now.getFullYear()}`, detail: "Make it a good one." };
+  if (hour >= 8 && hour < 12) {
+    if (now.getDay() === 5 && now.getDate() === 13) return { glyph: "exclamationmark.triangle.fill", title: "Friday the 13th", detail: "Watch out for ladders." };
+    if (day === "2/29") return { glyph: "calendar", title: "Leap day", detail: "See you in four years." };
+    if (day === "3/14") return { glyph: "chart.pie.fill", title: "Pi Day", detail: "3.14159 and so on." };
+    const latitude = weather?.coord?.lat;
+    if ((day === "6/21" || day === "12/21") && Math.abs(latitude) > 15) {
+      return (day === "6/21") === latitude > 0
+        ? { glyph: "sun.max.fill", title: "Longest day of the year", detail: "Use all of it." }
+        : { glyph: "sunset.fill", title: "Shortest day of the year", detail: "Brighter from here." };
+    }
+  }
+  if (now.getDay() === 5 && hour >= 16 && hour < 18) return { glyph: "party.popper.fill", title: "It's Friday", detail: "You made it." };
+  return null;
+}
+
+function renderMinimalWidget(widget, model, settings, family, hasBackgroundImage) {
+  const previousAlignment = currentTextAlignment;
+  currentTextAlignment = "left";
+  try {
+    const k = fontScale(family);
+    const small = family === "small";
+    const primary = resolvedPrimaryColor(settings, hasBackgroundImage);
+    const secondary = resolvedSecondaryColor(settings, hasBackgroundImage);
+    const style = (size, bold, color) => glanceStyle(Math.round(size * k), bold, color, settings, hasBackgroundImage);
+    const top = { ...style(20, false, primary), font: Font.mediumSystemFont(Math.round(20 * k)) };
+    const quiet = style(15, false, secondary);
+    const weather = model.weather;
+
+    const date = new Intl.DateTimeFormat(settings.user.locale, { weekday: "short", month: "short", day: "numeric" }).format(new Date());
+    const temperature = weather ? `${Math.round(weather.main.temp)}°${weatherStaleSuffix(weather)}` : null;
+    if (small || !temperature) {
+      addIconTextRow(widget, null, date, top);
+      if (temperature) addIconTextRow(widget, weatherIcon(settings, weather), temperature, top);
+    } else {
+      addAlignedRow(widget, (row) => {
+        addPlainTextSegment(row, date, top);
+        row.addSpacer(Math.round(12 * k));
+        addIconCell(row, weatherIcon(settings, weather), primary, top.iconSize);
+        row.addSpacer(5);
+        addPlainTextSegment(row, temperature, top);
+      });
+    }
+
+    const moment = model.priority === "default" && !model.ambientAlert ? littleMoment(settings, weather) : null;
+    if (moment) {
+      widget.addSpacer(Math.round(8 * k));
+      addIconTextRow(widget, { glyph: SFSymbol.named(moment.glyph) ? moment.glyph : "sparkles" }, moment.title, style(18, true, primary));
+      addIconTextRow(widget, null, moment.detail, quiet);
+    }
+    if (model.priority !== "default") {
+      const lead = glanceLead(model, settings);
+      if (model.priority === "reminders") {
+        const more = model.dueReminders.length - 1;
+        lead.text = model.dueReminders[0].title;
+        lead.detail = more > 0 ? `Due · ${more} more` : "Due";
+      }
+      if (model.priority === "holiday") lead.icon = { emoji: holidayLook(model.holiday).emoji };
+      const bright = lead.icon?.emoji ? null : leadTint(model.priority);
+      const textColor = hasBackgroundImage ? settings.behavior.backgroundImageTextColor : "white";
+      const tint = !bright || textColor === "dark" ? null : textColor === "auto" ? Color.dynamic(new Color("#1c1c1e"), bright) : bright;
+      const actions = settings.behavior.widgetActionsEnabled !== false;
+      const tappable = (row, action) => {
+        if (actions && action && typeof row?.setAction === "function") row.setAction(action.title, { id: action.id });
+      };
+      widget.addSpacer(Math.round(8 * k));
+      tappable(addIconTextRow(widget, lead.icon && tint ? { ...lead.icon, tint } : lead.icon, lead.text, style(18, true, primary)), lead.action);
+      if (lead.until) addIconTextRow(widget, null, ["in", lead.until], quiet);
+      else if (lead.check) tappable(addIconTextRow(widget, lead.check.icon, lead.check.text, quiet), lead.check.action);
+      else if (lead.detail) addIconTextRow(widget, null, lead.detail, quiet);
+    }
+    if (model.ambientAlert) {
+      widget.addSpacer(4);
+      addIconTextRow(widget, icon(settings, "severeWeather"), model.ambientAlert, style(13, false, PILL_COLORS.sunset));
+    }
+  } finally {
+    currentTextAlignment = previousAlignment;
+  }
+}
+
+let currentDuoLayout = false;
+
+function addDuoExtras(widget, model, settings, k, style, quiet, primary, rainShown) {
+  const hours = model.forecastNext ?? [];
+  if (hours.length >= 3) {
+    widget.addSpacer(12);
+    const strip = widget.addStack();
+    const hourFormat = new Intl.DateTimeFormat(settings.user.locale, { hour: "numeric" });
+    const rainStyle = { ...quiet, color: new Color("#5ac8fa") };
+    hours.slice(0, 6).forEach((entry, i) => {
+      if (i > 0) strip.addSpacer();
+      const column = strip.addStack();
+      column.layoutVertically();
+      column.centerAlignContent();
+      const centered = (build) => build(column.addStack());
+      centered((row) => addPlainTextSegment(row, i === 0 ? "Now" : hourFormat.format(new Date(entry.time)), quiet));
+      centered((row) => addPlainTextSegment(row, `${Math.round(entry.temp)}°`, style(17, true, primary)));
+      const rain = Number.isFinite(entry.rain) && entry.rain >= 20 ? `${Math.round(entry.rain)}%` : " ";
+      centered((row) => addPlainTextSegment(row, rain, rainStyle));
+    });
+  }
+  if (!rainShown && rainHasAny(model.rainNext) && settings.behavior.progressBarsEnabled !== false) {
+    widget.addSpacer(10);
+    addRainChart(widget, model.rainNext, k, new Color(quiet.color.hex, 0.3));
+  }
+  const rings = model.priority === "activity" ? null : activityRings(model.activityToday, settings);
+  if (rings && settings.behavior.progressBarsEnabled !== false && typeof widget.addProgress === "function") {
+    widget.addSpacer(12);
+    addRingsRow(widget, rings, k, false);
+  }
+}
+
+// backgroundStyle "transparent" needs iOS/iPadOS 27.2 or newer.
+function supportsTransparentBackground() {
+  const [major, minor] = String(Device.systemVersion()).split(".").map(Number);
+  return major > 27 || (major === 27 && (minor || 0) >= 2);
+}
+
+// MARK: - Glass Edge
+
+// iOS adds the same light around the rim of every widget, over whatever the widget draws.
+const GLASS_EDGE_MASKS = {
+  dark: "iVBORw0KGgoAAAANSUhEUgAAA+sAAAHZCAQAAABUJGJNAAAjOUlEQVR42u3dSY8kZ37f8W9E5FZrV1V3V+9cmk3O0CSH5GhmOKORZMOwIMsGbBmw4ZuOhm8D3/wSfDPklyDA9kGAAR0MQRZGYwniSJoZLj0kLS49XJu9d9deWblEhA/xZFRmLV1VvVb0fD8NdldlVkZlPpl8fvF/4nkiIh61s5zmePh6lTGOMM4cM0wBf8w4k4wxxRSTjNOkRosm8EdEQMIRIuqM0aJJnYQjJETUyj8RMQ1qTBETkxCTUKPOcRIgpkaDGhkNciIgI6MG5PSp0ScaeqYxGX3y8MiYiIiclBjoU4PweMqvIQYgAnIyIAu3xOEnYiAiJScmJyYKP0e5hQRJqpK07OOK3q7o1yIyIhLyoZ4wG+oJ49BTjvae/dDfUvazGQkROXnob1MiasRDPSfk1OhTIwL64fE5EV1i+nTph0fepEeflIyUjIwV+nTJyOmXf3JSlkjp0WGDNj1ylkiBnB8BHTbo02GdVVZYoc0q6/whsMIid1hniTa/BVzjGje5wuVH+3bUHuuH4RbHhr6bYmGHn9kAmnRoEpGyxBF6Q/cucYSE/tDryegCK0yNbOVmCHZJ0q/nzsf9hnpn11Bf2BLqtx7nC40e2W86zznO0gD+oqzXPweOjVTsf8TsLhV7sddW1NgRcdglScMtm/t3SdjrS8vXlm+pgXP61Idq6gTISUm2VOtFbV5U8xExETFZqNbTsMVsaOv7q9Zz4rBvmxERj1Tr+cg+ryRVQTaSJTERGXmop5NQt++3Wk/LHn7Qz2YkxGTkob/tE4f6fbRaT0mIgHRoy71QwQ+PK2wmQxJ+cxqeQxZuj0jCuEHxG/PwjPq7hvqPtoT6HwzV6r8LdLnMV3z65FTr3+ICAO8CZ2nwu/wFcJz/DczCSMX+I7pARpcU6LEcGrpPRk5Kn5SIjB5pORQThQjOw9uWh+Cth8Gb4u3afKMzUurlIHweYr0YhI9HAraI9c1B+M1YHx2ET4BoX7EeAXEYZhoMLTkIL6nadfD2Qfg0xHqNDEKvvFes5+W2tg7CD2I9C7GdhB43KvvOzUH4NIRwTkSPJBz6LPrkwfB8SkwvxHoUet0o7Crk5eHXhDoxOQk1EiLi0O/HNDnGMRIaxEBjS6hf2THU/xlwi0v8stqx/jpPAXCJC8BrZbAXRxr+JSc5yQQ92vTossg1Mvq02aBLTE4UBkcGb19GRIuMlF4YRknKvbrN0B7EaBIieDjsBx+WRvhgpeThgzOI9Wgo1rMy1pMQ7HmI/h718GFKQysOx3pcBv7dYz0mKfcQB/9z1OwjJFVKf6QgiYlJyfYR6/HQLYNY74f+lrKfzaiFAqjob9Mwb2oz1vMy1ouiKwqBHdMdmvm0GeDFrkI6khdRWb8TyreEmDoJMRvh+Re5UAvPJyKjQYsxasS0mGSOZxmjztrIUfXRUP9NfpOrfMk7D+/teFiD8Cf5HjPAeyHYP+MC/4vNofiTZHRZos0GK6zQC/HZpjMSz5QDLfHI8422PPd8aAj+bq8tf0SvX5L0uOynp8+3jDcMCq/h+/ORn822bG2wO9BkLOxu1JliihZjHKFBzLVy+P0/hFCHq3zJK8AiP+NaVWL9WV7lBH86FOx/SjEUf4yj9FhliTZ3WGODnD5tuuXwd0Zjl7cl3vH5xnvcH+36Rkb7+lhED+3+nV+lOxqSqh6ih69/jfZ4xqOxzcgs+53uH91qt8yvGg3GqBHRYoI5xjjCJHVuh+H3/zgS6v+a61zks8Me669ynkn+ZijY/5jXeYpTJGywyh2WWKNHlw06ZGHvKCcPRy3iMqTzXQP8bq8kvs/Xn+/xk/d+vyTp4fSv++/Jd5bt61HbYz0buqdPRhQSLSamSYsGdSY4whyTtEjD8PsfDoX6b7HKp1w8rLH+OheAj7cF+ywrrHCHBVbJWQwvPg+TEuJy6lrROPHIQPvWWN89tne+f69qfff7t+4NRvd5v9W6JKv1h9O/7tyT779az3aM7bvfvzlAn5WjxXH4vpjQHYWCdYaISWaZY4opFraF+gvApQd3tP1BhUiL3wO+3BbsOQsscIdVVuiFKQr50CKDrSGe7RHb0QErcmNdkoz1e6/mM3YbhN+aT8NBP/g+CWGfUGeKSeaYZZZoW6i/yBp/zsbhifXvcja85C+5wJ+EofiUFRZZ5RZt+mEm42BZ2Whj7B6r7PCT0X28Po+tS9Jhi/WH3b/eT6znW2r2nV5ltGN1P0iuPJz5JKfGGMeYZIYpkjD8/u9CqMfAZX5+GGL9OV4AboVg/1Ne5wIxMTdZ4RYrpLTJw/DE6CkJdgrr7AE/U2Ndkoz1e4/1/Twq3nUHYPNUZFlIwjESpjjGFMfJyEZC/RjwMb96nLFe5x8zzgdlsP8Zv8cEPVb5lEX6bNCgXZ4NqFgMEJU1+90be38z4Y11STLWH26s5wes1jeH44tziW4u2o7IGaNLixoznGeSOmv8Ob9fhvpLrPNXIydJf4Sx/hyvAKsh2P+M73KWBgtc4xYdOiMr/uLytCuRc8YlSU+8QdYNCtt45Mx4EU2aHOMks3S5zM/5/RDqk8B7916z3/upSl/hO7zFCRqscYYP+T6naHOFL7jNWpjtXkyQy0eW9ReneY3uayjE2laS9OjGH+4lmUbHpmH4HPPFuew6tFmhT5OTnBsJ9R+Qc+PRxvpvcZ73Q7D/BWc4Q8x1Pucya3TIt9Xkg7PtPugYNtYlSYexTt9Mv6Jap0zBwX8ZPTossEbGBPOs81e8wHv8gIu8yCxfPrpY/KfMcY3T/AOv8re8Qsw12tzmDqs0yvP5FvsmO+/3WK1Lkp7kan339BvOyJQuk8xxlDFOkpWhfoUG8JePIhZP8jKQDQX7GldZ5BarI9vdefLbXo3VPeCzafj5kyQ9UA86iaIdvx69uOwkx5jhFBNDoR4D7x/0zPEHHYT/Bt/hLeaJWOc4VznPTb7gCrfCFLndpsMNjrHvtRuR8nCfvyRJjzaJ8qEEHL2czGZm9lhhnTYRT3GFv+HZEOo/JOP2w4vFF3iDd0Kw/5iTHGeFz7nNDXrhwqWUa/NG43y/owPGuiTpyYr14XhnZNJ4HuaiRWRssAZ0GWeOk/wl53mfH/I+32PjIMF+kFg8zStcLIP9+xzlOu+zQY8NitPAZtvi+6AXQjXWJUlPZqwPUnA0IfNwnZQMaNDjGmPMc6oM9b/nG6yycpBfsD/zvMb7/AYf8QY/42W63OJzFvasxrt+QiRJCho7VPGbGRoRMcszHKNRhvpbvMy7+13wtt99jLN8nwazXAwV+22u8yVLpFuOFUT3vdcjSdKTK9mjks/osg4kfKMM9QmeYpXlBxfrJ/gOb3GmDPZVrvIlq2yQkY5sI7JWlyRpV+muyRsBXTL6pKyRUGM+hDr8nNdZYm3vze/nIqdHeYOf8To/B97lZdb5jE9Y972RJOmhWOcTPmOdl3k3hPrPeIOjez9w72PrE/wOdeDv+R7v8F2WucwVunTC/cVRgsGRgZ7vhSRJB1AfSeTBKHeTBqc5y3QZ6tDjr/eq2PcehP9tamQknOVnfIdlrnGD9tDg+ugWMt8fSZIOIBmJ9cGMtBToAzWeLkMdTvLZ/cX6b9AipUbG3/EDbnGba6yXlTrUtwzjG+uSJN1rrEfhSm9FsOd0iMh4gTc5BXSAOa7ee6w/zUmWaZHyU36T2yxymfWRaXDJlmF8Y12SpHuP9XwoSfv0WadOygX+mpPAEtBg6d5ifYzv8xEnWean/DY9bvE1PSAhISahNhLqvfKK6pIkab8yMrIyUaMtKZuzRoMW5/hL5oBbvMJX9O8l1t9gjBN8xEmOMsktbo5czAXrdEmSHljNvnUS++CM8cUR9mlmeIsGrwCzfHXwWP8eCRtlsN/mFot0SYbi3FiXJOnhxXpxSy9Mo5sh5xVgATjF1weL9fOcYY2EDX7K91njMgukNMNlXCJjXZKkhxjrUfl9g5QOKdM8zY+ZBXrMkrOw02Z2Ox3Ns3zCLD3e5NsscIUFMqKRE8FGvgeSJD0UwxmbEpGFLP42b9Jjlk949iDV+hs0mOVXnOEoda5wk3VqewS61bokSQ+qWh9N24gOfXKOcLIM9fmdBuJ3ivUTzNItg/0K11kB0nA9dWNdkqRHGes5XaBLSsLJEOqrRPS2n3Nup0H4F/mMiFV+zLMssjh08hlJkvS4dFhkkWf5MatEfMaL+6nW55nnGJ8wyxkafMECG2U9nu76x1pdkqR7t5+MTcnIOMp8GerrW+v17bH+PSAKwb7EZa/UJknSIdGjR4tGCPWIeT4f/YGtg/Dnwr8RL9LnKuvllWUkSdLjVWedq/R5kf8bjr2fu3usX+ASAB8QsUTbFpQk6VBps0TEPACXuDB65+gg/HlmmOMSc8yzzhUWcYa7JEmHRQZ0iZniDD8h5QIQD5+YZrRaP8UXoWLvc8ej6pIkHULr3KHPOS4AX3Bqt2p9mhNMcZkZ5ljjKsu2nCRJh06PiElO8RNiTgFLm0vRh2P9FWrAFJepcYM7I6eKlSRJh0VKRINWqNRnuDK4Y3QQvgO8ySk6LNO11SRJOpS6LNPhFG+G7GZ7rF8IwT5Nm/XyFDSSJOnw2WCdNtMh1C9sj/VxFgF4gR6LxrokSYc61hfp8QIAi4xvjfVpaoyzyC/IWfcs8JIkHXId1sn5RQj16eLGwZS5s7SISZgiZonbtpYkSYdalxZNpkOlXi9Wrw+q9TMsATXGabNiW0mSdOit0GacXwJrnClu2jy2foYlLlGjzaotJUnSobdKmxrTm6E+GIR/nilgmpSUOx5ZlySpEmKajIVQb3BnUK0f52qo2HN6tpIkSZXQI+cMfw1c5ThALdxxnKt8wkt0jXVJkioT611ub4Z6EeuNEOzQZcNYlySpMrG+QZ3nQ6g36MbA82XFXvO4uiRJFdKhNqjUeb44tt5kCYA2GW1bSJKkyiiy+6fAEs3BlLkmS/yCmDVPGitJUoVssEZMowj1zXXrTZ63VpckqZL1+vNFqEPMXBnsG/RtHUmSKqXPxiDUmYuZD1/2WHUWvCRJFVPk99sAzMeMsw68TUpmrEuSVLlYz0iBddYZj4Fx1pmjTsdYlySpcrHeoc4cMD6YMjfOPD3XrEuSVEEdeswXF2gdzIQfp01uy0iSVDk57XDV9TLWO3TIbBlJkionozMYcY/LUO95ZF2SpArq0aNTzIWPgQ4f0KVvrEuSVMlY79MtvqyxCDSB1HaRJKmSUqDJIsQ0gCPUbRNJkiqrzhGgEQMNJsmcBy9JUkXlZEzSGEyZa9Az1iVJqmys92jAINYzT0YjSVJldegVy9RjICMnch68JEkV1SMi50NISGhSXP9FkiRV0xQNclZiYJnc5W2SJFVYSk6Deg2YAvq2iCRJldUH+mQxUyyQOw9ekqQKC0kes0rkELwkSRWXEhHF1KnR9+ptkiRVWEafGnkM1MFYlySp0rEOdYiJycmMdUmSKh3rGTlZjQRIjXVJkiod6zlJcZa5xFCXJKnywZ5ATBIyXpIkVVVOBsWUuYQakS0iSVJlRdQGg/AdB+ElSaq4jA7U6NCn7yC8JEkVltMvqvU+OREbtogkSZW1QUReHFv3uLokSdUXFcfWHYCXJKn6cogNdUmSnhQ1oEfHhpAkqdI6QBYDPS/MKklSxaX0imPrkiTpiRDTo2czSJJUeT2o0SNziZskSRWXkxfH1ovLvUiSpOpKiCEmI3HKnCRJFZcOLvWSunZdkqSKy0mLWHfKnCRJ1dejWyxwc8qcJEnVFgHEpHhWeEmSqi4vYj0jJrM1JEmqtKyYCQ8RXVtDkqRK6w4uzCpJkp4IXm9dkqQnQ17EukfWJUmqvgygZTtIkvRkiB2ClyTpyYl1h+AlSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkaV/qNoEkSWa5JEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEmSJEm/fuo2gSRJZrkkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIk3ZeGTSBJ0pMhtgkkSTLWJUnSoYv1iAZNG0KSpEpr0rBalyTpidKyCSRJejLEREXZLkmSKqxBE2ISHIqXJKn6hXr4KyKxNSRJqrSEqKjWIyJbQ5KkSouKWMdaXZKkJ6JeD8fWJUnSE6AGJOQ2hCRJlRYPjq1DZmtIklRpWZHtYe6cJEmqsKg4to7VuiRJT1K17uloJEmqtrio1uuktoUkSZWXDgbhY+q2hiRJlVUvEr0GxC5wkySp4mLiolpveGxdkqTKx3pjMAhvtS5JUrXlRbYDJJ5CVpKkCiuS/HRMRO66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",
+  medium: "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",
+  light: "iVBORw0KGgoAAAANSUhEUgAAA+sAAAHZCAQAAABUJGJNAAAd/UlEQVR42u3d2XMbWZqf4fecTKwERapElaRqz/RsjvBEjO2+9v8fvu65sj0x7vB0VXeVFpZEccOSyPRFHiQBECRBihKZrPepKFEEIBBIMPKX31kD39qIHQbp7zNyunTo0aML/C86dMjp0KVDTkYkJwL/CkCgRyCSk5ER0/cQiYT0J2REOoTmv0hkQAACkYxARUZFACoqYvoaqFZeaaBq7odAAKBM/67+rkr3Lf4emu8rqqXHLR5Rv4oyPXtIP2P1p0pSm6yfw8LSGTWunAmrlTNhWLqFjefU+hExfVc15+Cw8XxdP2PZPHNgTqBiTplexTklZTqzV1TMKJkDVbq9pAQqJlSUzJlTUKbvAf47UFJQMqdgxpQZBTNm/DMwZcKEGVMKfgBOOeOcU06+7ceRP+gvw3kT8ABdJhseU5ATmZOlg92jpEj3RSb0UkzG9GdgDszoNM9Qpp9kYErSb/fi40tDfX5lqE/WQv38Id/ot4u6PUaMiMCPTb3+GRisVOx/pHdFxR6XrglDutZbVNnL1fTFPVe9z4sKnKWryDJdGKxX6xfPuFxbV80zVhuOYli7Kl2/d7VaX73m9eJDUvuq9XDp3Llcra8/PqydKTc/1/LZfdH+uXjEerUeKZuqPiwVdWHt7L/pTF2ttAZUS+0I1VLqQHllqP9hLdT/calW/xug5IQTjp5OrB+wB8CHtWD/f0CPnbVgv7h2Il1JsXR1VTZXTVX6lQnNr9FFaC8abi4+nuUPumruu/gVWvwSrod1mS4BjHVJegyxXhKaMm/5kctxvGiEX4311US46FANS6+blED1T83S7XGpWxfqrl6WOn5XQ/2U/7Yh1P8GOOeID1/74/i6jfAv2QXgiD3ggA/AiJh6Gv6OITvk6fqnZMIZFSUFc8r0IS0C/uJDyZp4r5Y+kGrtaiw0wbm4Zruoummu6pZ/Mepqff1Xs1yK9OW+9XKltyeuPdf1feurrQ7V2muPniMktUq5Euur57VN577r+tZLlkcyRVb71qvmPLleEi1X6yyd+S9uWz6/Li46qrXyNiwVh6GJ8/lKgRbTTw9URDJyIoGMDr3Utlys9Kqvhvob3nDKMe/bV60PeUUPOEzB/pk9/i8XTfE7VJRMKJgzZdr8WhSpPmep+l59peHad2KtK0m6fXsDG9oVtkujjLy5bOjSJSOnRyRw2jS//0sKdTjlmBfAhLectSXWn3HAkD8tBfufqJviB/QpmTGhYMKMAtLAhLK5SsrWDuD1sR2+wfuRJD39WL/p++qKvJk3+RXTLC3I6dAjp0eHyDg1v//XlVD/B874wOfHHusH7NHhr0vB/r95yS47BApmTFKFXje1Vys93PHa1xW+yvsJN3yYXGqcuev9kqSvc37d/ky+Xaxv+6jlW8qVXv2Qmufryr1Hh5wqNb//l6VQ/4HZffe332esv2QP+HQp2PtMmTJhzAyYUKZeiYv+C1Z6mMM1rzTc8E6MdUky1u8S69Wd7l/OrkWaVc3c+kCkB3To06NLl/GlUN8Hju6vt/2+Yj3nb4HjS8EO4xTos2ZOIBsjfPuPLdz7L9NjinW7ESS1y32d9x4u1rd7d9u/vtWMWyya1knh3odLof6cgj83a7I8ghB5xSi9kWP2+PfUFF/3os8YM1u71qnuHKv3F9thq48yfLX7r3q/xrqktsf6Yzu/3k/s3+WyYnV4XaBDn07qca+b3/8phXoATnj7GGJ9j31gnIL9T7xkj0DgnCljplTN9Ue4NMHr4UPMRnhJemiPuVr/sguAiwl+i9tyAl36dBlQUa2Eeh/49KXL1nxZrEZ+R86vTbD/B39LTsWUz0womRPT8jJcsfzA167WjXVJMta/TqvENj//8uz8jJKMSI9ndAkU/JnfN6H+HQV/WVvz9JvF+h4vqLdr+ZV9/oNXjIhMOOOceTP/fPFWlhdnkSTpt6JqlkhbTt2MjAFDepSc8Jbfp1DvAId3r9mzO7/MF3zPe4ZkFOzwkdfsUHDGZ8YUK1PXVt/Y+pJ/D9naIEnS9nX57ZLpYleRam0N03rE/JyCKRUZO4xWQv013HXDmLvG+g/scZiC/UdG7BA445gTZiuL/10VwfcVx8a6JOlxuZx24dL9dbSXzJlQUNFhQMFf2OeQ13zgO/ocf7tY/E/0OWOHXzngF14QOKNgzJhZs/j95mueasO1jLEuSXqa1fqmpFrOyJKSDn365AypmlA/JQI/fYtYHPICqJaCveCUCefMrtkAb9uDddthAm6MIkm6X/edROHGW+tqvccO+VKoB+DwtivH37YR/jnf844hgYIBZ+xxzjGnjNNhuGq84rbXPre9RrJalyQ9bLUe7vy4i8ysmKXNznY55a88S6H+Bhh/vVjf5zUfUrD/xJABMz4z5nxtS9O7HxxjXZL0NGP9+scXzIA5HfoM+Yk9DnnDr7yiuE2w3ybWdzjgQxPsrxlwziEFJXNo1r993AdTkqTHFetVs0d9RskZOUN2mlD/hefMmN3/ixnwkkO+5yOvect3lJxzzPjGA1D6GyJJUhJvTOU+uwyITai/4wXvt53wtm21PuINGT0+pIp9whknTLeoz113TZKk7crpQEVJAUSeN6HeYZcZ0/uL9SHf845RE+yzFOoXO6Zbq0uSdLObUrOe9FYQCAxTqMNbXjLdpil+m1jv84a3KdjfckDJMZ+btd6vv/KwVpckadt6vU7NSMkEyBnynl3e8pK3vOb85s1bb+5b7/ADGfALr3jPK6accJKGydU/3OpckqS72pyjGZERI7pNqMOcv95Usd9crf9ApCIy4i3fM720kUuwOpck6Z6q96r5GiiByG4T6jDk85fF+vdkVEQqfuEN54w5Y7YU6tFYlyTpnmI9LO3NXlFRAhXP+SvDFOx9Tu8e67vsMCVLoT5mwgnFSkN7MNYlSbq3WF9O0oqSGRkVeynYp0C8bkz8dbGe84aP7DDlZ36gZMxpszvb4r8LZZpML0mStletzSpbT9mCSMaIn+gD5xxwcvVItuti/RU5Qz6yQ58OY86v7ag30iVJuo+afVXdw96lxzsiB0CPk9vH+isCRRPsY8ZM0srv97P6uyRJui7WQ4r1upbvUXFAvfXLzlU97FfF+jN2mREo+Jk3zDhhQkVGxeX+dGNdkqT7jvXQJHXFnIouz/iRHlDSp2Ky6WmuWpt2j4/0KfmZl4w5ZUyFs9IlSfrW6tHwdRa/5GdK+nxk7zbV+isy+nxilz6RM84pli4AbISXJOlbVev13+eUQJdhE+qDTQ3xm2J9SJ95E+ynnDFjeRVbY12SpG8Z6yWLPvadFOpTAuXloeybGuGf85nAlB/ZY8xkafEZSZL0UOZMGLPHj0wJfOb5NtX6kCF9juizQ8bxUqxX1/4nSZLuapuMrf/WZ9CE+ny9Xr8c66+AkIJ9ysnNu8VIkqRvoqQkJ0uhHhisrxG/3gg/Sl8Dzyk5XRkqJ0mSHlKk4JSS5/wl9b2Pro/1fT4B8CuBqZW6JEmPTMGUwBCAT+yv3rnaCL9Hjz6f6DOg4JQJjnCXJOmxqNeQCXTZ4SdK9oGwvDDNarU+5DhV7CXjm7ZqlyRJD2DGmJIR+8Bxqts3VOtdhnQ4pUefGafXbfwmSZIeSAl02OGn1Bg/vZiKvhzrL4hAh1Mi50xsfpck6VGqCGTkqVLvXaw3t9oIPwd+Zsh8OfklSdKjUuf0kJ9TdnO5Wt8nAypmdJmlrV0kSdLjlBMo6AHQYbxereepL32f0lpdkqRHX6+XaXrblHxx8yLWuwRyprwDCkNdkqRHH+wF8C6Fere+cdEIPyIjEOkC00UpL0mSHm2s52T0UqUe69nrsYn1KRDIKZzYJklSC0wpyPkAzBaLyF70rY+YckS4vBuMJEl6hGbMCXQvQn3RCL9PF+hSUTG2Z12SpJbIyVOoZ4wX1fogTWQfUVF6jCRJaoWSihF/AU4ZwEUj/IBT/sKY0liXJKk1sV4yvgh1yFk0xA+oB8sb65IktSXWCyL7KdQz5hGavVoHRPvVJUlqkTlxUamzXzfCxzSlraCi8AhJktQadXb/DEyJi771yJR3BGZW65IktapanxHI6lC/GDIX2bdWlySplfX6/iLPI/0m2OcOl5MkqWVK5k2R3r/oaC+ZGuuSJLUu1qeUvAdgEMkpgPdUYKxLktS6WIcKKCjII5BT0Cc6Z12SpBbGepG61PPFkLmcgevLSZLU0mAvGdQbtC462XMKKo+MJEmtU1GkXdebWC+ZG+uSJLUy1pu5bLEJdRvhJUlqo5KSeT0WPgIlh8a6JEmtjnUAcqbUe7jZBC9JUjtVQMYUIhHoNX3skiSpfSI9INY7uHWs1SVJanW93lnewa002CVJam2ol8s7uFUXne2SJKll5ovyPLIYLOc4eEmS2qnO8I8QmQAQPCaSJLVWAHqcRmBKZc+6JEktVlGRkeVAB5vgJUlqsxIoqSIdJrgYjSRJ7a7WAYjMDHVJkp5EsIdIdNa6JEmtD/WSSFWvMme9LklS22v1CJFgqEuS9CSCvYoEg12SpCcQ6qFugA+GuiRJrQ/2sNiY1eVoJElqd6g3a8LH1MMuSZLaKdSFegTm1uqSJLW+Xp9DzpzSeeuSJLU81Mu6b71eDd7d1iVJaq86x6vokZAk6akw1iVJMtYlSdJjkwOlPeuSJLXcfLHKnBPcJElqu4q5jfCSJD0hkTJNcZMkSW1WQrRfXZKkJ2JeN8K7IrwkSe0WYLHVi0PmJElqt2qx1YsrwkuS1P5YLxexLkmS2q6ktG9dkqSnIPWtl2AjvCRJLVfVsV5Zq0uS9DTq9boR3rnrkiS127yu1iVJ0hNhrEuS9KRi3QFzkiS1XwWQeRwkSXo61bokSXoisW4TvCRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRtxX3cJEkyyyVJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJkiRJ+g2KHgJJksxySZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSZIkSfoi0UMgSZKhLkmSjHVJkvR1Yj0QyTwQkiS1Wka0Wpck6YmluyRJehIigcxolySp9WV6Vse6JEl6ItX6xZ+SJKnViR4J1uuSJD0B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",
+};
+
+function glassEdgeMask(settings, weather, family) {
+  let look = settings.behavior.glassEdge;
+  if (family !== "medium" || !look || look === "off") return null;
+  if (look === "night") look = isDarkBackgroundTime(settings, weather) ? "dark" : "light";
+  return GLASS_EDGE_MASKS[look] ? Image.fromData(Data.fromBase64String(GLASS_EDGE_MASKS[look])) : null;
+}
+
+function addGlassEdgeBody(widget, mask) {
+  widget.setPadding(0, 0, 0, 0);
+  const body = widget.addStack();
+  body.layoutVertically();
+  body.setPadding(14, 14, 14, 14);
+  body.backgroundImage = mask;
+  const fullWidth = body.addStack();
+  fullWidth.addText(" ").font = Font.systemFont(1);
+  fullWidth.addSpacer();
+  return body;
+}
+
 function renderWidget(model, settings, family) {
+  currentTextAlignment = settings.behavior.textAlignment ?? "center";
+  // Previews have no wallpaper behind them, so they keep the normal card and its readable colors.
+  seeThrough = Boolean(config.runsInWidget) && settings.behavior.transparentBackground !== false && supportsTransparentBackground();
   const widget = new ListWidget();
   widget.setPadding(14, 14, 14, 14);
 
-  // Only the normal reactive states get the custom background — wind-down
-  // and the error fallback deliberately force their own solid background
-  // regardless of this setting. hasBackgroundImage reflects whether an
-  // image actually loaded (see resolvedPrimaryColor above for why that
-  // distinction from the raw setting matters) — including the case where
-  // the scheduled variant's file is missing/unreadable but the other slot
-  // still has something usable.
   const variant = selectedBackgroundVariant(settings, model.weather);
   let backgroundImage = variant ? loadBackgroundImage(variant, settings) : null;
   if (!backgroundImage && variant === "dark" && settings.behavior.backgroundImageEnabled) {
@@ -4509,43 +5259,42 @@ function renderWidget(model, settings, family) {
     backgroundImage = loadBackgroundImage("dark", settings);
   }
   if (backgroundImage) widget.backgroundImage = backgroundImage;
-  const hasBackgroundImage = Boolean(backgroundImage);
+  const hasBackgroundImage = Boolean(backgroundImage) || seeThrough;
+  // Scriptable 1.8: the real wallpaper instead of the image.
+  if (seeThrough) {
+    widget.backgroundStyle = "transparent";
+  }
 
   const url = resolveWidgetURL(settings, model);
   if (url) widget.url = url;
 
-  widget.addSpacer();
+  const mask = seeThrough ? glassEdgeMask(settings, model.weather, family) : null;
+  const body = mask ? addGlassEdgeBody(widget, mask) : widget;
 
-  addPrimaryRows(widget, model, settings, family, hasBackgroundImage);
-  addOptionalThirdLine(widget, model, settings, family, hasBackgroundImage);
-  addSecondaryCardChips(widget, model, settings, family, hasBackgroundImage);
+  body.addSpacer();
 
-  // Large has the room, so the agenda shows under every state when
-  // enabled — not just the event-focused ones. Severe weather is the one
-  // exception: that screen stays focused on the alert.
-  if (family === "large" && settings.behavior.largeAgendaEnabled && model.priority !== "severe-weather") {
-    addAgendaRows(widget, model, settings, family, hasBackgroundImage);
+  if (settings.behavior.layout === "minimal") {
+    renderMinimalWidget(body, model, settings, family, hasBackgroundImage);
+  } else if (settings.behavior.layout === "glance") {
+    renderGlanceWidget(body, model, settings, family, hasBackgroundImage);
+  } else {
+    addPrimaryRows(body, model, settings, family, hasBackgroundImage);
+    addOptionalThirdLine(body, model, settings, family, hasBackgroundImage);
+    addSecondaryCardChips(body, model, settings, family, hasBackgroundImage);
+
+    if (family === "large" && settings.behavior.largeAgendaEnabled && model.priority !== "severe-weather") {
+      addAgendaRows(body, model, settings, family, hasBackgroundImage);
+    }
   }
 
-  widget.addSpacer();
+  body.addSpacer();
 
   widget.refreshAfterDate = computeRefreshDate(model, settings);
   return widget;
 }
 
-// The runner-up chip row — the other states that also apply right now,
-// compressed to icon + short title beneath the primary card, the way the
-// real At a Glance pairs its main card with small secondary chips. Reuses
-// accessoryLines for each card's summary (the same compression the Lock
-// Screen already uses) and addMixedRow's pill machinery, so chips follow
-// the Pill Style setting (filled/outlined/plain text) and each one is its
-// own tap target deep-linking to its state's app on medium/large.
 function addSecondaryCardChips(widget, model, settings, family, hasBackgroundImage) {
   if (family === "small" || !settings.behavior.multiCardEnabled) return;
-  // One chip on medium, two on large — a medium card already carries a
-  // title and a data row, and stacking a second chip beside the first
-  // reads as clutter at that size. The chips are priority-ordered, so
-  // medium keeps the most important runner-up.
   const maxChips = family === "large" ? 2 : 1;
   const cards = (model.secondaryCards ?? []).slice(0, maxChips);
   if (cards.length === 0) return;
@@ -4562,8 +5311,6 @@ function addSecondaryCardChips(widget, model, settings, family, hasBackgroundIma
     const lines = accessoryLines(card, settings);
     return {
       pill: lines.title,
-      // The muted frame gray, not each state's vivid accent — chips are
-      // deliberately quieter than the primary card's own pills.
       color: PILL_COLORS.frame,
       icon: lines.glyph && SFSymbol.named(lines.glyph) ? { glyph: lines.glyph } : null,
       url: resolveWidgetURL(settings, card),
@@ -4576,68 +5323,335 @@ function addSecondaryCardChips(widget, model, settings, family, hasBackgroundIma
 
 // MARK: - Settings Menu
 
-async function presentMainMenu() {
-  const alert = new Alert();
-  alert.title = "Live Context";
-  // Setup problems surface here, at the moment someone is actually in the
-  // app to fix them — a widget can't prompt, and a console warning is
-  // invisible to most people.
+async function presentActionSheet(title, message, actions) {
+  const sheet = new Alert();
+  sheet.title = title;
+  if (message) sheet.message = message;
+  for (const action of actions) sheet.addAction(action.label);
+  sheet.addCancelAction("Cancel");
+  return actions[await sheet.presentSheet()]?.key ?? null;
+}
+
+function isFirstRun() {
+  return !getFileManager().fileExists(storagePath(SETTINGS_FILENAME));
+}
+
+// Two taps and iOS's own permission questions.
+async function firstRunSetup() {
+  const hello = new Alert();
+  hello.title = "Welcome to Live Context";
+  hello.message = "iOS will ask for three things:\n\nLocation, for the weather\nCalendar, for events coming up\nReminders, for what's due\n\nAllow the ones you want on your widget.";
+  hello.addAction("Continue");
+  await hello.presentAlert();
+
+  const missing = [];
+  for (const [what, ask] of [["the weather", () => Location.current()], ["events", () => Calendar.forEvents()], ["reminders", () => Calendar.forReminders()]]) {
+    try { await ask(); } catch (e) { missing.push(what); }
+  }
+
   const settings = getCurrentSettings();
-  alert.message = hasApiKey(settings)
-    ? "Running from the app. What would you like to do?"
-    : "Running from the app. What would you like to do?\n\n⚠️ No weather API key is set, so all weather features are off. Add a free one from openweathermap.org under Edit Settings → Weather.";
-  alert.addAction("Preview Widget");
-  alert.addAction("Edit Settings");
-  alert.addAction("Run Diagnostics");
-  alert.addAction("🔐 Check Permissions");
-  alert.addAction("🖼️ Create Transparent Background");
-  alert.addCancelAction("Cancel");
-  return await alert.presentAlert(); // 0 = preview, 1 = edit, 2 = diagnostics, 3 = permissions, 4 = transparent background, -1 = cancelled
+  if (supportsTransparentBackground()) {
+    const text = new Alert();
+    text.title = "Is your wallpaper light or dark?";
+    text.message = "This picks a text color you can read on it.";
+    text.addAction("Light");
+    text.addAction("Dark or Colorful");
+    text.addAction("It Changes with Dark Mode");
+    settings.behavior.backgroundImageTextColor = ["dark", "white", "auto"][await text.presentAlert()] ?? "white";
+  }
+  saveStoredSettings(settings);
+
+  const done = new Alert();
+  done.title = "Now add the widget";
+  done.message = [
+    "1. Touch and hold your Home Screen, then tap Edit and Add Widget.",
+    "2. Search for Scriptable and add the medium size.",
+    `3. Touch and hold the new widget, tap Edit Widget, and set Script to ${Script.name()}.`,
+    ...(missing.length ? [`\nIt couldn't get ${missing.join(", ").replace(/, ([^,]*)$/, " or $1")}, so that won't show. To change it, open the Settings app and find Scriptable.`] : []),
+  ].join("\n");
+  done.addAction("See a Preview");
+  done.addCancelAction("Done");
+  return (await done.presentAlert()) === 0 ? "preview-medium" : null;
 }
 
-// Hands off to the separate "Transparent & Blurred Widgets.js" script via
-// Scriptable's own URL scheme (scriptable:///run/<scriptName>, confirmed
-// against Scriptable's docs) rather than merging its ~800-line interactive
-// wizard (screenshot picking, the lettered-grid crop selector, WebView-
-// based blur processing) into this file. That tool needs Alert/QuickLook/
-// Photos, none of which are available when Scriptable runs a script as an
-// actual widget anyway — same "only makes sense run interactively" constraint
-// this main menu itself already has — so nothing is lost by keeping it as
-// its own file and just linking to it from here.
-async function openTransparentBackgroundTool() {
-  const scriptName = "Transparent & Blurred Widgets";
-  await Safari.open(`scriptable:///run/${encodeURIComponent(scriptName)}`);
+async function presentMainMenu() {
+  const settings = getCurrentSettings();
+  const actions = [{ key: "dismiss", label: "Hide a Card…" }];
+
+  const hidden = Object.keys(activeDismissals());
+  if (hidden.length === 1) actions.push({ key: "restore", label: `Show ${PRIORITY_LABELS[hidden[0]] ?? hidden[0]} Again` });
+  else if (hidden.length > 1) actions.push({ key: "restore", label: `Show ${hidden.length} Hidden Cards Again` });
+
+  // Only worth offering when there's actually a commute to silence.
+  if (settings.behavior.commuteEstimateEnabled && settings.location.workAddress) {
+    actions.push(isCommuteSkippedToday()
+      ? { key: "unskip-commute", label: "Show Today's Commute" }
+      : { key: "skip-commute", label: "Skip Today's Commute" });
+  }
+
+  actions.push(
+    { key: "preview", label: "Preview Widget…" },
+    { key: "settings", label: "Edit Settings" },
+    { key: "more", label: "More…" },
+  );
+
+  const choice = await presentActionSheet("Live Context", null, actions);
+  if (choice !== "more") return choice;
+
+  return presentActionSheet("More", null, [
+    { key: "setup", label: "Run Setup Again" },
+    { key: "background", label: "Create Background" },
+    { key: "permissions", label: "Check Permissions" },
+    { key: "diagnostics", label: "Run Diagnostics" },
+  ]);
 }
 
-// Walks the calendar/location/arrival pipeline with the user's real
-// settings and reports what each stage actually sees — turning "the widget
-// didn't show my event" from a guessing game into something inspectable.
-// The widget itself swallows these failures by design (a Home Screen
-// widget can't ask questions); this is where they become visible.
+// MARK: - Background Maker
+
+// Parts of this section come from Widget Blur by Maxwell Zeryck (github.com/mzeryck/Widget-Blur), used under the MIT
+// License:
+//
+// Copyright (c) 2022 Maxwell Zeryck
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+// documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+// rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+// permit persons to whom the Software is furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+// Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+// WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+// COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+// OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+const PHONE_PIXELS = {
+  2778: { small: 510, medium: 1092, large: 1146, left: 96, right: 678, top: 246, middle: 882, bottom: 1518 },
+  2688: { small: 507, medium: 1080, large: 1137, left: 81, right: 654, top: 228, middle: 858, bottom: 1488 },
+  2532: { small: 474, medium: 1014, large: 1062, left: 78, right: 618, top: 231, middle: 819, bottom: 1407 },
+  2208: { small: 471, medium: 1044, large: 1071, left: 99, right: 672, top: 114, middle: 696, bottom: 1278 },
+  1792: { small: 338, medium: 720, large: 758, left: 54, right: 436, top: 160, middle: 580, bottom: 1000 },
+  1624: { small: 310, medium: 658, large: 690, left: 46, right: 394, top: 142, middle: 522, bottom: 902 },
+  1334: { small: 296, medium: 642, large: 648, left: 54, right: 400, top: 60, middle: 412, bottom: 764 },
+  1136: { small: 282, medium: 584, large: 622, left: 30, right: 332, top: 59, middle: 399, bottom: 399 },
+  2001: { small: 444, medium: 963, large: 972, left: 81, right: 600, top: 90, middle: 618, bottom: 1146 },
+  // 11 Pro / XS / X and 12 mini share a height but not row positions.
+  2436: {
+    variants: {
+      "iPhone 11 Pro, XS, or X": { small: 465, medium: 987, large: 1035, left: 69, right: 591, top: 213, middle: 783, bottom: 1353 },
+      "iPhone 12 mini": { small: 465, medium: 987, large: 1035, left: 69, right: 591, top: 231, middle: 801, bottom: 1371 },
+    },
+  },
+};
+// Fractions of the screenshot for everything else.
+const PHONE_FALLBACK = { small: 0.403, medium: 0.860, largeH: 0.418, cols: [0.070, 0.527], rows: [0.089, 0.321, 0.552] };
+const IPAD_FALLBACK = {
+  portrait: { small: 0.220, medium: 0.455, largeH: 0.300, xl: 0.930, cols: [0.060, 0.370, 0.680], rows: [0.050, 0.270, 0.490, 0.710] },
+  landscape: { small: 0.165, medium: 0.342, largeH: 0.300, xl: 0.700, cols: [0.050, 0.290, 0.530, 0.770], rows: [0.070, 0.360, 0.650] },
+};
+
+async function pickIndex(title, labels) {
+  const key = await presentActionSheet(title, null, labels.map((label, i) => ({ key: String(i), label })));
+  return key == null ? null : Number(key);
+}
+
+function geometryFromExact(e) {
+  // A collapsed row (the SE's middle and bottom coincide) is offered once.
+  const rows = [...new Set([e.top, e.middle, e.bottom])];
+  return {
+    sizes: { small: { w: e.small, h: e.small }, medium: { w: e.medium, h: e.small }, large: { w: e.medium, h: e.large } },
+    cols: [e.left, e.right],
+    rows,
+  };
+}
+
+function geometryFromFractions(W, H, f) {
+  const side = f.small * W;
+  const sizes = { small: { w: side, h: side }, medium: { w: f.medium * W, h: side }, large: { w: f.medium * W, h: f.largeH * H } };
+  if (f.xl) sizes.extraLarge = { w: f.xl * W, h: f.largeH * H };
+  return { sizes, cols: f.cols.map((c) => c * W), rows: f.rows.map((r) => r * H) };
+}
+
+// Every slot a widget of this size can sit in, lettered.
+function widgetPositions(geometry, sizeKey) {
+  const { cols, rows, sizes } = geometry;
+  const rowNames = rows.length === 3 ? ["Top", "Middle", "Bottom"] : rows.length === 2 ? ["Top", "Bottom"] : rows.map((_, i) => `Row ${i + 1}`);
+  const colNames = cols.length === 2 ? ["Left", "Right"] : cols.map((_, i) => `Col ${i + 1}`);
+  const size = sizes[sizeKey];
+  const out = [];
+  if (sizeKey === "small") {
+    rows.forEach((y, ri) => cols.forEach((x, ci) => out.push({ label: `${rowNames[ri]} ${colNames[ci]}`, x, y })));
+  } else if (sizeKey === "large") {
+    rows.slice(0, 2).forEach((y, ri) => out.push({ label: ri ? "Bottom" : "Top", x: cols[0], y }));
+  } else {
+    rows.forEach((y, ri) => out.push({ label: rowNames[ri], x: cols[0], y }));
+  }
+  return out.map((p, i) => ({ ...p, w: size.w, h: size.h, letter: "ABCDEFGHIJKLMNOPQR"[i] }));
+}
+
+function drawGridPreview(image, positions, highlight) {
+  const draw = new DrawContext();
+  draw.size = image.size;
+  draw.opaque = true;
+  draw.drawImageAtPoint(image, new Point(0, 0));
+  const fontSize = Math.round(image.size.width * 0.05);
+  draw.setFont(Font.boldSystemFont(fontSize));
+  draw.setTextAlignedCenter();
+  for (const p of positions) {
+    const active = p.letter === highlight;
+    const rect = new Rect(p.x, p.y, p.w, p.h);
+    draw.setFillColor(new Color("#4da3ff", active ? 0.45 : 0.18));
+    draw.fillRect(rect);
+    draw.setStrokeColor(new Color(active ? "#ffffff" : "#4da3ff"));
+    draw.setLineWidth(active ? 10 : 5);
+    draw.strokeRect(rect);
+    draw.setTextColor(new Color("#ffffff", active ? 1 : 0.85));
+    draw.drawTextInRect(p.letter, new Rect(p.x, p.y + p.h / 2 - fontSize, p.w, fontSize * 1.6));
+  }
+  return draw.getImage();
+}
+
+// Device -> widget size -> lettered slot -> confirm.
+async function selectWidgetCrop(image) {
+  const W = image.size.width;
+  const H = image.size.height;
+  const device = await pickIndex("Which device is this screenshot from?", ["iPhone", "iPad"]);
+  if (device == null) return null;
+
+  let geometry;
+  if (device === 1) {
+    geometry = geometryFromFractions(W, H, IPAD_FALLBACK[W > H ? "landscape" : "portrait"]);
+  } else {
+    const entry = PHONE_PIXELS[H];
+    if (entry?.variants) {
+      const names = Object.keys(entry.variants);
+      const which = await pickIndex("Which iPhone is this?", names);
+      if (which == null) return null;
+      geometry = geometryFromExact(entry.variants[names[which]]);
+    } else {
+      geometry = entry ? geometryFromExact(entry) : geometryFromFractions(W, H, PHONE_FALLBACK);
+    }
+  }
+
+  const sizeKeys = Object.keys(geometry.sizes);
+  const sizeIdx = await pickIndex("What size is the widget?", sizeKeys.map((k) => ({ small: "Small", medium: "Medium", large: "Large", extraLarge: "Extra Large" })[k]));
+  if (sizeIdx == null) return null;
+  const positions = widgetPositions(geometry, sizeKeys[sizeIdx]);
+
+  for (;;) {
+    await QuickLook.present(drawGridPreview(image, positions, null), false);
+    const pick = await pickIndex("Which lettered box is the widget in?", positions.map((p) => `${p.letter}   ${p.label}`));
+    if (pick == null) return null;
+    const p = positions[pick];
+    await QuickLook.present(drawGridPreview(image, positions, p.letter), false);
+    const confirm = await pickIndex("Is the widget inside the white box?", ["Yes, use this", "No, pick again"]);
+    if (confirm == null) return null;
+    if (confirm === 0) {
+      const x = clamp(Math.round(p.x), 0, W - 1);
+      const y = clamp(Math.round(p.y), 0, H - 1);
+      return new Rect(x, y, clamp(Math.round(p.w), 1, W - x), clamp(Math.round(p.h), 1, H - y));
+    }
+  }
+}
+
+function cropImage(image, rect) {
+  const draw = new DrawContext();
+  draw.size = new Size(rect.width, rect.height);
+  draw.drawImageAtPoint(image, new Point(-rect.x, -rect.y));
+  return draw.getImage();
+}
+
+// Only a canvas can read pixels, so this runs in a WebView.
+const BACKGROUND_BLUR_FRACTION = 0.018;
+
+async function blurImage(image) {
+  const radius = Math.max(1, Math.round(image.size.width * BACKGROUND_BLUR_FRACTION));
+  const view = new WebView();
+  await view.loadHTML(`<img id="src" src="data:image/png;base64,${Data.fromPNG(image).toBase64String()}">`);
+  const url = await view.evaluateJavaScript(`
+    const img = document.getElementById("src"), w = img.naturalWidth, h = img.naturalHeight, r = ${radius};
+    const canvas = document.createElement("canvas");
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(img, 0, 0);
+    const out = ctx.getImageData(0, 0, w, h);
+    let a = Float32Array.from(out.data), b = new Float32Array(a.length);
+    // One running-sum box pass along every row (or column), edges clamped.
+    function pass(src, dst, lines, len, lineStep, step) {
+      for (let l = 0; l < lines; l++) {
+        const base = l * lineStep;
+        for (let c = 0; c < 3; c++) {
+          let sum = 0;
+          for (let k = -r; k <= r; k++) sum += src[base + Math.min(Math.max(k, 0), len - 1) * step + c];
+          for (let i = 0; i < len; i++) {
+            dst[base + i * step + c] = sum / (2 * r + 1);
+            sum += src[base + Math.min(i + r + 1, len - 1) * step + c] - src[base + Math.max(i - r, 0) * step + c];
+          }
+        }
+      }
+    }
+    for (let n = 0; n < 3; n++) {
+      pass(a, b, h, w, w * 4, 4);
+      pass(b, a, w, h, 4, w * 4);
+    }
+    out.data.set(a);
+    ctx.putImageData(out, 0, 0);
+    canvas.toDataURL();
+  `);
+  return Image.fromData(Data.fromBase64String(url.slice(url.indexOf(",") + 1)));
+}
+
+async function createBackground() {
+  const variant = await presentActionSheet(
+    "Create Background",
+    "First take a screenshot of an empty Home Screen page in edit (jiggle) mode. Which appearance is it?",
+    [{ key: "light", label: "Light Mode" }, { key: "dark", label: "Dark Mode" }]
+  );
+  if (!variant) return;
+  let screenshot;
+  try {
+    screenshot = await Photos.fromLibrary();
+  } catch {
+    return; // picker dismissed
+  }
+  const crop = await selectWidgetCrop(screenshot);
+  if (!crop) return;
+  const style = await pickIndex("Background style", ["Slightly blurred", "Sharp (fully transparent look)"]);
+  if (style == null) return;
+
+  const image = cropImage(style === 0 ? await blurImage(screenshot) : screenshot, crop);
+  getFileManager().writeImage(getBackgroundImagePath(variant), image);
+  clearScrimmedBackground(variant);
+  const settings = getCurrentSettings();
+  settings.behavior[variant === "dark" ? "darkBackgroundImageEnabled" : "backgroundImageEnabled"] = true;
+  saveStoredSettings(settings);
+
+  const done = new Alert();
+  done.title = "Background saved";
+  done.message = `The widget uses it from its next refresh.${variant === "light" ? " For Dark Mode, run this again with a Dark Mode screenshot." : ""}`;
+  done.addAction("OK");
+  await done.present();
+}
+
 async function runDiagnostics() {
   const settings = getCurrentSettings();
   const lines = [];
-  // Running in-app has no time limit, and the whole point here is a true
-  // answer — so remembered geocode failures are cleared first, forcing a
-  // real retry of every address instead of echoing an old miss.
   clearCacheEntry(GEOCODE_FAILURE_CACHE_KEY);
 
   try {
     const calendars = await getEventCalendars();
     const calendarIds = settings.behavior.calendarIds ?? [];
     lines.push(`✅ Calendar access OK (${calendars.length} calendars, ${calendarIds.length === 0 ? "all" : calendarIds.length} selected)`);
-    // Names the calendars actually being searched, since "6 selected" alone
-    // doesn't tell you WHICH 6 — if your event lives on a calendar you
-    // didn't check in the picker, this is where that becomes visible.
     if (calendarIds.length > 0) {
       const resolved = await resolveSelectedCalendars(calendarIds);
       if (resolved) {
         lines.push(`Searching: ${resolved.map((c) => c.title).join(", ")}`);
         if (resolved.length < calendarIds.length) {
-          lines.push(`⚠️ ${calendarIds.length - resolved.length} selected calendar(s) no longer resolve (deleted or renamed) and are being skipped.`);
+          lines.push(`⚠️ ${calendarIds.length - resolved.length} selected calendar(s) can't be found and will be skipped. They may have been deleted or renamed.`);
         }
       } else {
-        lines.push("⚠️ None of the selected calendars resolved — falling back to searching ALL calendars.");
+        lines.push("⚠️ None of your picked calendars can be found, so all of them are being checked.");
       }
     }
   } catch {
@@ -4653,20 +5667,37 @@ async function runDiagnostics() {
     const where = events[0].location ? ` @ ${events[0].location}` : " (no location set)";
     lines.push(`Next: "${events[0].title}" ${formatCountdown(events[0].startDate)}${where}`);
   }
+  if (settings.behavior.conflictAlertEnabled) {
+    const clash = findScheduleConflict(await fetchTodaySchedule(settings));
+    lines.push(clash
+      ? `⚠️ Double-booked at ${formatClockTime(clash.at, settings)}: "${clash.first.title}" and "${clash.second.title}".`
+      : "✅ No clashes in the rest of today's schedule.");
+  }
+
+  if (settings.behavior.sameDayEventsOnly) {
+    const laterDay = events.filter((event) => !startsToday(event.startDate));
+    lines.push(
+      laterDay.length === 0
+        ? "📆 Today's Events Only: on. No later events to hold back right now."
+        : `📆 Today's Events Only: on. Holding back ${laterDay.length} later event(s), starting with "${laterDay[0].title}".`
+    );
+  } else {
+    lines.push("📆 Today's Events Only: off. Tomorrow's events can show today.");
+  }
   if (!settings.behavior.eventAlertEnabled) {
-    lines.push("⚠️ Event Alerts are OFF in settings — events never take over the widget.");
+    lines.push("⚠️ Event Alerts are off, so events won't show on the widget.");
   }
 
   const location = await getCurrentLocationSafely();
   lines.push(location ? "✅ Location access OK" : "❌ Location unavailable. Check iOS Settings → Privacy → Location Services → Scriptable.");
 
-  const arrivalCandidates = events.filter((event) => event.location && isWithinArrivalWindow(event, settings));
+  const arrivalCandidates = events.filter((event) => usesPlaces(settings) && event.location && isWithinArrivalWindow(event, settings));
   lines.push(`🚶 ${arrivalCandidates.length} event(s) currently in their arrival window (${EVENT_ARRIVAL_LEAD_MINUTES}m before start to ${settings.behavior.arrivalMessageLingerMinutes}m after).`);
   if (location) {
     for (const event of arrivalCandidates.slice(0, 2)) {
       const coords = await geocodeEventLocation(event.location);
       if (!coords) {
-        lines.push(`"${event.title}": couldn't geocode "${event.location}" — the welcome message can't trigger for it.`);
+        lines.push(`"${event.title}": couldn't find "${event.location}" on the map, so the welcome message won't show.`);
         continue;
       }
       const distance = haversineDistanceMeters(location.latitude, location.longitude, coords.latitude, coords.longitude);
@@ -4674,8 +5705,6 @@ async function runDiagnostics() {
     }
   }
 
-  // Geocoding failures are swallowed during a normal render (a widget
-  // can't ask questions) — this is where they become visible.
   if (settings.location.geofenceEnabled) {
     const configuredPlaces = GEOFENCE_PLACES
       .map((place) => ({ ...place, address: settings.location[place.settingsKey] }))
@@ -4688,7 +5717,7 @@ async function runDiagnostics() {
       for (const place of configuredPlaces) {
         const coords = await geocodeAddress(place.address);
         if (!coords) {
-          lines.push(`${place.label}: couldn't geocode "${place.address}" — this place can't trigger.`);
+          lines.push(`${place.label}: couldn't find "${place.address}" on the map, so this place won't work.`);
           continue;
         }
         const distance = haversineDistanceMeters(location.latitude, location.longitude, coords.latitude, coords.longitude);
@@ -4700,29 +5729,51 @@ async function runDiagnostics() {
   {
     const presencePlace = getCacheEntry(GEOFENCE_PRESENCE_KEY)?.data?.place ?? null;
     if (settings.location.geofenceEnabled || presencePlace) {
-      lines.push(`🧭 Place context: ${presencePlace ? `at ${presencePlace}` : "away from your configured places"} — ${settings.location.placeCardMode === "show" ? "shown as a card (Place Card: Show Card)" : "feeding smart logic only, never shown (Place Card: Context Only)"}.`);
+      lines.push(`🧭 Place: ${presencePlace ? `at ${presencePlace}` : "away from your saved places"}. ${settings.location.placeCardMode === "show" ? "Shows as a card" : "Doesn't show on the widget"}.`);
     }
   }
 
-  if (settings.location.workScheduleCalendarId) {
-    const calendars = await getEventCalendars();
-    const workCalendar = calendars.find((c) => c.identifier === settings.location.workScheduleCalendarId);
-    if (!workCalendar) {
-      lines.push("🧑‍💼 Work Schedule Calendar no longer resolves (deleted or renamed) — the commute estimate is falling back to any weekday morning until it's re-picked in settings.");
+  if (settings.behavior.commuteEstimateEnabled) {
+    if (isCommuteSkippedToday()) {
+      lines.push("🚗 Commute: hidden for today via the main menu. Back automatically tomorrow.");
+    }
+    if (settings.behavior.eveningCommuteEnabled) {
+      const place = getCacheEntry(GEOFENCE_PRESENCE_KEY, null)?.data?.place ?? null;
+      lines.push(!settings.location.homeAddress
+        ? "🏠 Commute Home: on, but no Home address is set, so it can't show."
+        : `🏠 Commute Home: shows from ${EVENING_COMMUTE_START_HOUR}:00 to ${EVENING_COMMUTE_END_HOUR}:00 while you're at work. Right now you're ${place ? `at ${place}` : "away from your saved places"}.`);
+    }
+    const today = WEEKDAY_NAMES[new Date().getDay()];
+    const workDays = settings.location.workDays;
+    const dayList = !Array.isArray(workDays) || workDays.length === 0
+      ? "Mon, Tue, Wed, Thu, Fri (default)"
+      : workDays.map((day) => WEEKDAY_NAMES[day]).join(", ");
+    lines.push(isWorkDayOfWeek(settings)
+      ? `🚗 Work Days: ${dayList}. Today is ${today}, a work day, so the commute can show this morning.`
+      : `🚗 Work Days: ${dayList}. Today is ${today}, not a work day, so the commute won't show.`);
+
+    if (settings.location.workScheduleCalendarId) {
+      const workCalendar = await findWorkCalendar(settings);
+      if (!workCalendar) {
+        lines.push("🧑‍💼 Work Schedule Calendar can't be found (deleted, renamed, or re-synced), so the commute stays hidden. Pick it again in Edit Settings → You.");
+      } else {
+        const events = await CalendarEvent.between(
+          new Date(new Date().setHours(0, 0, 0, 0)),
+          new Date(new Date().setHours(24, 0, 0, 0)),
+          [workCalendar]
+        );
+        lines.push(events.length > 0
+          ? `🧑‍💼 Work Schedule Calendar ("${workCalendar.title}"): shift found today.`
+          : `🧑‍💼 Work Schedule Calendar ("${workCalendar.title}"): no shift today, so the commute won't show.`);
+      }
     } else {
-      const isWorkDay = await isWorkDayToday(settings);
-      lines.push(isWorkDay
-        ? `🧑‍💼 Work Schedule Calendar ("${workCalendar.title}"): shift found today — commute estimate can apply.`
-        : `🧑‍💼 Work Schedule Calendar ("${workCalendar.title}"): no shift today — commute estimate is being skipped.`);
+      lines.push("🧑‍💼 No Work Schedule Calendar set, so every day in Work Days counts as a work day. Set one under Calendar & Events if your schedule changes every week.");
     }
   }
 
-  // Reports on whatever Live Context Bridge.js has (or hasn't) written —
-  // the only way to confirm a Shortcut is actually feeding data in
-  // correctly, since none of this runs unless a Shortcut triggers it.
   if (settings.behavior.shortcutArrivalEnabled) {
     const place = readShortcutArrival(settings);
-    lines.push(place ? `🔗 Shortcuts arrival: at ${place} (within the last ${settings.behavior.shortcutArrivalFreshMinutes}m).` : "🔗 Shortcuts arrival: no fresh flag — falling back to the normal geofence check.");
+    lines.push(place ? `🔗 Shortcuts arrival: at ${place} (within the last ${settings.behavior.shortcutArrivalFreshMinutes}m).` : "🔗 Shortcuts arrival: nothing recent, using your location instead.");
   }
   if (settings.behavior.shortcutStepsEnabled) {
     const steps = readShortcutSteps(settings);
@@ -4730,7 +5781,7 @@ async function runDiagnostics() {
   }
   if (settings.behavior.shortcutWeatherEnabled) {
     const shortcutWeather = readShortcutWeather(settings);
-    lines.push(shortcutWeather ? `🔗 Shortcuts weather: in use (${Math.round(shortcutWeather.main.temp)}°, ${shortcutWeather.weather[0].main}) instead of OpenWeatherMap.` : "🔗 Shortcuts weather: no fresh data — using OpenWeatherMap instead.");
+    lines.push(shortcutWeather ? `🔗 Shortcuts weather: in use (${Math.round(shortcutWeather.main.temp)}°, ${shortcutWeather.weather[0].main}).` : "🔗 Shortcuts weather: nothing recent, using the usual weather source.");
   }
   if (settings.behavior.shortcutSleepEnabled) {
     const hours = readShortcutSleep(settings);
@@ -4738,11 +5789,11 @@ async function runDiagnostics() {
   }
   if (settings.behavior.shortcutActivityEnabled) {
     const activity = readShortcutActivity(settings);
-    lines.push(activity ? `🔗 Shortcuts activity: ${activity.exerciseMinutes ?? "–"}m exercise, ${activity.standHours ?? "–"}h stand, ${activity.activeCalories ?? "–"} cal.` : "🔗 Shortcuts activity: no fresh data from a Shortcut yet.");
+    lines.push(activity ? `🔗 Shortcuts activity: ${activity.exerciseMinutes ?? "-"}m exercise, ${activity.standHours ?? "-"}h stand, ${activity.activeCalories ?? "-"} cal.` : "🔗 Shortcuts activity: no fresh data from a Shortcut yet.");
   }
   if (settings.behavior.shortcutNowPlayingEnabled) {
     const nowPlaying = readShortcutNowPlaying(settings);
-    lines.push(nowPlaying ? `🔗 Shortcuts now playing: "${nowPlaying.title}"${nowPlaying.artist ? ` — ${nowPlaying.artist}` : ""}.` : "🔗 Shortcuts now playing: no fresh data from a Shortcut yet.");
+    lines.push(nowPlaying ? `🔗 Shortcuts now playing: "${nowPlaying.title}"${nowPlaying.artist ? ` by ${nowPlaying.artist}` : ""}.` : "🔗 Shortcuts now playing: no fresh data from a Shortcut yet.");
   }
   if (settings.behavior.shortcutMessageEnabled) {
     const message = readShortcutCustomMessage(settings);
@@ -4750,34 +5801,30 @@ async function runDiagnostics() {
   }
   if (settings.behavior.shortcutFocusEnabled) {
     const focusName = readShortcutFocus(settings);
-    lines.push(focusName ? `🔗 Shortcuts focus: ${focusName}${/sleep|bed|wind.?down/i.test(focusName) ? " (sleep-related — forcing Wind Down)" : ""}.` : "🔗 Shortcuts focus: none active (or the automation hasn't fired yet).");
+    lines.push(focusName ? `🔗 Shortcuts focus: ${focusName}${/sleep|bed|wind.?down/i.test(focusName) ? " (turns on Wind Down)" : ""}.` : "🔗 Shortcuts focus: none active (or the automation hasn't fired yet).");
   }
   if (settings.behavior.shortcutAlarmEnabled) {
     const alarmTime = readShortcutAlarm(settings);
     lines.push(alarmTime ? `🔗 Shortcuts alarm: next at ${formatClockTime(alarmTime, settings)}.` : "🔗 Shortcuts alarm: none upcoming within 24h (or no Shortcut has sent one).");
   }
 
-  // Everything Smart Priorities has learned, in the open — the whole
-  // feature stays trustworthy only as long as this stays inspectable.
   if (settings.behavior.smartPrioritiesEnabled) {
     const diagPlaceKey = routinePlaceKey(getCacheEntry(GEOFENCE_PRESENCE_KEY)?.data?.place ?? null);
     const stats = getCacheEntry(ROUTINE_STATS_KEY)?.data;
     const generalRenders = stats?.cellRenders?.[routineCellKey()] ?? 0;
     const result = routineScoresForNow(diagPlaceKey);
     if (!result) {
-      lines.push(`🧠 Smart Priorities: collecting normally — ${generalRenders} of ${ROUTINE_MIN_OBSERVATIONS} renders observed in this time slot. Reordering starts once this slot reaches ${ROUTINE_MIN_OBSERVATIONS}; each time slot warms up on its own. Until then your configured order applies as-is.`);
+      lines.push(`🧠 Smart Priorities: still learning this time of day, ${generalRenders} of ${ROUTINE_MIN_OBSERVATIONS} so far. Your own order is used until then.`);
     } else {
       const ranked = [...LEARNABLE_PRIORITIES]
         .sort((a, b) => result.scores[b] - result.scores[a])
         .map((state) => `${PRIORITY_LABELS[state] ?? state} ${(result.scores[state] * 100).toFixed(0)}%`)
         .join(", ");
-      lines.push(`🧠 Smart Priorities (${result.cellLabel} pattern, ${result.renders} observations): ${ranked}. Percentages are how often each has data at this time of day; highest sorts first among the five.`);
+      lines.push(`🧠 Smart Priorities (${result.cellLabel} pattern, ${result.renders} observations): ${ranked}. The percent is how often each one has data at this time of day.`);
     }
   }
 
-  if (settings.behavior.lockTeamworkEnabled) {
-    lines.push("🤝 Lock Screen teamwork: rectangular shows the top state, inline the runner-up, circular the third. With fewer states than that in play they repeat, which is intended.");
-  }
+  lines.push("🤝 Lock Screen: the line above the time shows what's happening and the circle shows a number, so they never match. For more circles, set the Parameter to 2 or 3.");
   lines.push(
     settings.behavior.allDayCardEndHour >= 24
       ? "🎂 All-day cards (birthdays, holidays): shown all day."
@@ -4786,26 +5833,96 @@ async function runDiagnostics() {
       : `🎂 All-day cards (birthdays, holidays): lead until ${settings.behavior.allDayCardEndHour}:00, then step aside${isAllDayCardWindow(settings) ? " (inside the window now)" : " (past the window now)"}.`
   );
 
+  if (settings.behavior.cardRotationEnabled) {
+    const rotationState = getCacheEntry(CARD_ROTATION_KEY)?.data;
+    const nowMs = Date.now();
+    const entries = Object.entries(rotationState?.states ?? {}).filter(([, entry]) => entry.heldMinutes > 0 || entry.restUntil > nowMs);
+    lines.push(`♻️ Card rotation: on. A card leads for up to ${settings.behavior.cardRotationHoldMinutes} min a day, then rests ${settings.behavior.cardRotationRestMinutes} min.`);
+    if (rotationState?.day !== rotationDayKey() || entries.length === 0) {
+      lines.push("   No card has led long enough to rest yet.");
+    } else {
+      for (const [key, entry] of entries) {
+        const label = PRIORITY_LABELS[key] ?? key;
+        const resting = entry.restUntil > nowMs ? `resting ${Math.ceil((entry.restUntil - nowMs) / 60000)} more min` : `${Math.round(entry.heldMinutes)} of ${settings.behavior.cardRotationHoldMinutes} min used`;
+        lines.push(`   ${label}: ${resting}.`);
+      }
+    }
+  } else {
+    lines.push("♻️ Card rotation: off. The top card stays up as long as it has something to say.");
+  }
+
+  if (settings.behavior.reminderAlertEnabled) {
+    lines.push(`✅ Reminder window: from ${settings.behavior.reminderLeadHours}h before a due time until ${settings.behavior.reminderOverdueHours}h after. Reminders with no time set show during their own day (from ${MORNING_START_HOUR}:00) instead.`);
+  }
+
+  // Anything manually silenced, and when it comes back.
+  const hidden = activeDismissals();
+  const hiddenKeys = Object.keys(hidden);
+  lines.push(hiddenKeys.length === 0
+    ? "🙈 Nothing is manually hidden."
+    : `🙈 Manually hidden: ${hiddenKeys.map((key) => `${PRIORITY_LABELS[key] ?? key} (back ${formatClockTime(new Date(hidden[key]), settings)})`).join(", ")}. Un-hide from the main menu.`);
+
+  if (settings.behavior.sunsetAlertEnabled) {
+    const times = getSunTimes(weather);
+    const soon = minutesUntilSunset(weather, settings.behavior.sunsetLeadMinutes);
+    lines.push(!times
+      ? "🌇 Sunset countdown: on, but there's no sunset time yet."
+      : soon != null
+      ? `🌇 Sunset countdown: showing, ${soon} min to sunset at ${formatClockTime(times.sunset, settings)}.`
+      : `🌇 Sunset countdown: not yet. Sunset is at ${formatClockTime(times.sunset, settings)} and the card shows ${settings.behavior.sunsetLeadMinutes} min before.`);
+  }
+
+  lines.push(settings.behavior.leaveByAlertEnabled
+    ? `🏃 Leave-by alerts: on. Shows ${settings.behavior.leaveByLeadMinutes} min before you need to leave, with a ${settings.behavior.leaveByBufferMinutes} min buffer. Won't show if it can't get a real route.`
+    : "🏃 Leave-by alerts: off. Turn on under Calendar & Events to get \"Leave in N min\" for events with a location (needs Location access).");
+
   const weather = await fetchWeather(settings);
   if (weather) {
     lines.push(`🌤️ Weather OK: ${formatTemperature(weather, settings)}, ${describeWeather(weather)}.`);
-  } else if (!hasApiKey(settings)) {
-    lines.push("❌ Weather: no OpenWeatherMap API key set (Settings → Weather → API Key). Nothing weather-related can show until one is added — the free tier at openweathermap.org works.");
   } else {
-    lines.push("❌ Weather: the OpenWeatherMap request failed and nothing is cached yet. Double-check the API key (new keys take a few minutes to activate) and that Scriptable has network access.");
+    lines.push(`❌ Weather: nothing could be fetched. Check that Scriptable has Location access and a connection${hasApiKey(settings) ? ", and that the OpenWeatherMap key is right (new ones take a few minutes to start working)" : ""}.`);
   }
   if (settings.weather.severeAlertsEnabled) {
     const alerts = await fetchSevereWeatherAlerts(settings, weather);
     lines.push(alerts == null
       ? "⚠️ Couldn't check National Weather Service alerts (no weather coordinates yet, or the request failed)."
       : `🚨 ${alerts.length} active Severe/Extreme NWS alert(s) for this location.`);
+    if (alerts && alerts.length > 0) {
+      const seen = getCacheEntry(SEVERE_ALERT_SEEN_KEY, null)?.data ?? {};
+      const key = severeAlertIdentity(alerts[0]);
+      const firstSeen = seen[key];
+      const windowMs = settings.weather.severeAlertProminentMinutes * 60000;
+      if (!firstSeen) {
+        lines.push(`   "${key}" hasn't shown yet. It gets the whole widget for ${settings.weather.severeAlertProminentMinutes} min on the next refresh.`);
+      } else {
+        const heldFor = Math.round((Date.now() - firstSeen) / 60000);
+        lines.push(Date.now() - firstSeen < windowMs
+          ? `   "${key}" first seen ${heldFor} min ago. Leads for another ${Math.max(Math.round((windowMs - (Date.now() - firstSeen)) / 60000), 1)} min.`
+          : `   "${key}" first seen ${heldFor} min ago. It had its turn, so it stays as a small note until the alert ends.`);
+      }
+    }
   }
 
   if (settings.weather.forecastEnabled) {
     const forecast = await fetchForecast(settings, weather);
     if (forecast) {
       const rainMinutes = findImminentRainMinutes(forecast.minutely15, settings.behavior.rainNowcastLookaheadMinutes);
-      lines.push(`🌦️ Forecast OK: today ${Math.round(forecast.todayHigh)}°/${Math.round(forecast.todayLow)}°, tomorrow high ${Math.round(forecast.tomorrowHigh)}°, max UV ${forecast.uvMaxToday ?? "?"}. ${rainMinutes != null ? `Rain in ~${rainMinutes}m.` : "No rain in the nowcast window."}`);
+      lines.push(`🌦️ Forecast OK: today ${Math.round(forecast.todayHigh)}°/${Math.round(forecast.todayLow)}°, tomorrow high ${Math.round(forecast.tomorrowHigh)}°. ${rainMinutes != null ? `Rain in ~${rainMinutes}m.` : "No rain in the nowcast window."}`);
+      const uvNow = currentUvIndex(forecast);
+      const peak = uvPeakAhead(forecast);
+      if (uvNow == null) {
+        lines.push(`☀️ UV: no hourly data yet. It'll show up on the next refresh. Day's peak ${forecast.uvMaxToday ?? "?"}.`);
+      } else {
+        const alerting = uvNow >= settings.behavior.uvAlertThreshold;
+        lines.push(`☀️ UV right now: ${uvNow.toFixed(1)} (alerts at ${settings.behavior.uvAlertThreshold}+, 9:00 to 16:00). Day's peak ${forecast.uvMaxToday ?? "?"}${peak ? `, highest still ahead ${peak.uv.toFixed(1)} at ${formatClockTime(new Date(peak.time), settings)}` : ""}. ${alerting ? "High enough to show the warning." : "Not high enough to show the warning."}`);
+      }
+      if (settings.behavior.rainLaterEnabled) {
+        const later = findRainLaterToday(forecast.hourlyRainChance, settings.behavior.rainLaterThresholdPercent, RAIN_LATER_MIN_LEAD_MINUTES);
+        const peak = Math.max(0, ...(forecast.hourlyRainChance ?? []).map((entry) => entry.chance));
+        lines.push(later
+          ? `☂️ Rain later today: ${later.chance}% around ${formatClockTime(new Date(later.time), settings)}${isAmbientCardHour("rain-later") ? "" : " (outside the morning window, so it won't show)"}.`
+          : `☂️ Rain later today: nothing at/above ${settings.behavior.rainLaterThresholdPercent}% for the rest of today (peak ${peak}%).`);
+      }
     } else {
       lines.push("⚠️ Couldn't fetch the Open-Meteo forecast (no weather coordinates yet, or the request failed).");
     }
@@ -4819,13 +5936,13 @@ async function runDiagnostics() {
   }
 
   const holiday = todaysHoliday(settings);
-  lines.push(holiday ? `🎉 Today is recognized as: ${holiday}` : "🎉 No recognized holiday today.");
+  lines.push(holiday ? `🎉 Today is ${holiday}` : "🎉 No holiday today.");
 
   if (settings.behavior.contactBirthdaysEnabled) {
     const birthdays = await fetchTodaysBirthdays(settings);
     lines.push(birthdays.length > 0
       ? `🎂 ${birthdays.length} birthday(s) today: ${birthdays.join(", ")}`
-      : "🎂 No birthdays found today on a \"Birthdays\" calendar (or none exists — check that Contacts has birthdays set).");
+      : "🎂 No birthdays found today on a \"Birthdays\" calendar. Make sure your Contacts have birthdays saved.");
   }
 
   if (settings.behavior.reminderAlertEnabled) {
@@ -4842,19 +5959,6 @@ async function runDiagnostics() {
   await alert.presentAlert();
 }
 
-// Mirrors the separate "Permission Check.js" utility script — exercises
-// every permission-gated Scriptable API this project touches, one at a
-// time, so each system "Allow / Don't Allow" prompt appears in turn
-// instead of surprising you the first time some feature actually needs
-// it. Location, Calendar, Reminders, and Photos are all genuinely used
-// elsewhere in this widget's real features (geofencing/travel estimates,
-// events, the reminders-due state, and importing a background image,
-// respectively); Contacts and Notifications aren't used by anything else
-// here, but are included since they're common permissions Scriptable can
-// request — if either behaves unexpectedly, this is the only place in the
-// project that touches them. Kept as its own standalone script too
-// (Permission Check.js) for anyone who wants to run just this, without
-// opening the full widget.
 async function checkPermission(name, testFn) {
   try {
     await testFn();
@@ -4870,8 +5974,8 @@ async function presentPermissionResult(name, granted) {
   const alert = new Alert();
   alert.title = granted ? "Access Granted" : "Access Not Granted";
   alert.message = granted
-    ? `${name} is successfully active.`
-    : `${name} isn't available — it was denied, or the system prompt didn't get a chance to appear.`;
+    ? `${name} is working.`
+    : `${name} isn't available. It was either denied or iOS never asked.`;
   alert.addAction("Continue");
   await alert.presentAlert();
 }
@@ -4893,14 +5997,10 @@ async function runPermissionCheck() {
       run: async () => {
         const notification = new Notification();
         notification.title = "Live Context Permission Check";
-        notification.body = "This is a test notification — safe to dismiss.";
+        notification.body = "This is just a test. You can clear it.";
         await notification.schedule();
       },
     },
-    // The one check that can't be fully automated: there's no "just ask
-    // permission" call separate from actually picking a photo, so this
-    // opens the photo picker — pick anything (or cancel), it doesn't
-    // matter which for the purposes of this check.
     { name: "Photos", run: async () => { await Photos.fromLibrary(); } },
   ];
 
@@ -4918,47 +6018,94 @@ async function runPermissionCheck() {
   await summary.presentAlert();
 }
 
-async function presentPreviewSizeMenu() {
+// Shows what the widget is actually displaying right now and offers to silence it.
+async function presentDismissMenu() {
+  const settings = getCurrentSettings();
+  const weather = await fetchWeather(settings);
+  const model = await buildWidgetModel(settings, weather, false);
+  const key = model.priority;
+  const label = PRIORITY_LABELS[key] ?? key;
+
+  if (UNDISMISSABLE.has(key)) {
+    const why = new Alert();
+    why.title = key === "severe-weather" ? "Severe weather can't be hidden" : "Nothing to hide";
+    why.message = key === "severe-weather"
+      ? "The widget is showing an active National Weather Service warning. It shrinks to a small note after a few minutes. If you don't want these, turn them off in Edit Settings → What shows → Severe weather."
+      : "The widget is only showing the greeting and weather right now.";
+    why.addAction("OK");
+    await why.present();
+    return;
+  }
+
   const alert = new Alert();
-  alert.title = "Preview Size";
-  alert.addAction("Small");
-  alert.addAction("Medium");
-  alert.addAction("Large");
-  alert.addAction("Lock Screen");
+  alert.title = `Hide "${label}"?`;
+  alert.message = "It comes back on its own. The next card takes its place until then.";
+  alert.addAction("For the next 2 hours");
+  alert.addAction("For the next 4 hours");
+  alert.addAction("For the rest of today");
   alert.addCancelAction("Cancel");
-  const choice = await alert.presentAlert();
-  return ["small", "medium", "large", "accessoryRectangular"][choice] ?? null;
+
+  const choice = await alert.present();
+  if (choice === -1) return;
+
+  const hours = [2, 4, null][choice];
+  const until = dismissCard(key, hours);
+
+  const done = new Alert();
+  done.title = `"${label}" hidden`;
+  done.message = hours == null ? "Back tomorrow morning." : `Back at ${formatClockTime(new Date(until), settings)}.`;
+  done.addAction("OK");
+  await done.present();
 }
 
-// Each field carries everything the settings list needs: a label, an emoji
-// glyph matching what it controls, a plain-language description, how to
-// read/write it on a settings object, and how to display its current value
-// in the list row. Fields with a fixed set of valid values (`choices`) get
-// a tap-to-pick action sheet instead of a free-text prompt.
-//
-// The glyph is a plain emoji prefixed onto the title text rather than a
-// separate image cell: UITableCell's image sizing/tinting didn't behave as
-// documented on-device (icons rendered oversized and untintable), while
-// text rendering is already proven reliable everywhere else in this file.
-//
-// Fields are grouped into titled sections purely for the settings list's
-// presentation (see presentSettingsMenu's render()) — the field objects
-// themselves are unchanged and looked up/edited exactly as before.
+async function presentPreviewSizeMenu() {
+  const sizes = [
+    { key: "small", label: "Small" },
+    { key: "medium", label: "Medium" },
+    { key: "large", label: "Large" },
+    { key: "accessoryInline", label: "Lock Screen: Above the Time" },
+    { key: "accessoryCircular", label: "Lock Screen: Circle" },
+    { key: "accessoryRectangular", label: "Lock Screen: Rectangle" },
+  ];
+  if (Device.isPad()) sizes.splice(3, 0, { key: "extraLarge", label: "Extra Large" });
+  // iPhone Duo's portrait extra large (Scriptable 1.8, iOS 27) where the device has one.
+  if (typeof new ListWidget().presentExtraLargePortrait === "function") sizes.splice(3, 0, { key: "extraLargePortrait", label: "Extra Large (iPhone Duo)" });
+  return presentActionSheet("Preview Size", null, sizes);
+}
+
 const SETTINGS_SECTIONS = [
   {
     title: "Appearance",
     description: "Icons, background image, and text color.",
     fields: [
       {
+        label: "🧱 Layout",
+        description: "Minimal is just the date and weather, plus one thing when it needs you. Glance shows what's next on the left and the weather on the right. Classic gives each kind of news its own card.",
+        get: (s) => ({ glance: "Glance", minimal: "Minimal" })[s.behavior.layout] ?? "Classic",
+        apply: (s, value) => { s.behavior.layout = value.toLowerCase(); },
+        choices: ["Minimal", "Glance", "Classic"],
+      },
+      {
+        label: "👋 Greeting Hours",
+        description: "Glance layout only. The hours the greeting is the headline, like 5-10 for 5 AM to 10 AM. After that, the headline is whatever is next. Set both numbers the same to turn the greeting off.",
+        get: (s) => `${s.behavior.greetingStartHour}-${s.behavior.greetingEndHour}`,
+        apply: (s, value) => {
+          const match = String(value).match(/^\s*(\d{1,2})\s*[-\u2013]\s*(\d{1,2})\s*$/);
+          if (!match) return;
+          s.behavior.greetingStartHour = clamp(Number(match[1]), 0, 24);
+          s.behavior.greetingEndHour = clamp(Number(match[2]), 0, 24);
+        },
+      },
+      {
         label: "🖼️ Icon Style",
-        description: "Use system glyphs (clean, monochrome, and dark/light-mode aware) or emoji (colorful, but fixed-color) for every icon in the widget.",
+        description: "Use system icons or emoji in the widget.",
         get: (s) => (s.behavior.iconStyle === "emoji" ? "Emoji" : "Glyphs"),
         apply: (s, value) => { s.behavior.iconStyle = value === "Emoji" ? "emoji" : "glyph"; },
         choices: ["Glyphs", "Emoji"],
       },
       {
         label: "↔️ Text Alignment",
-        description: "Where every line of text (and its icons/pills) sits within the widget — Left, Center, or Right. Applies to every widget size and every state.",
+        description: "Lines up all the text left, center or right.",
         get: (s) => {
           const labels = { left: "Left", center: "Center", right: "Right" };
           return labels[s.behavior.textAlignment] ?? "Center";
@@ -4967,8 +6114,22 @@ const SETTINGS_SECTIONS = [
         choices: ["Left", "Center", "Right"],
       },
       {
+        label: "🪟 See-Through Background",
+        description: "Shows your real wallpaper behind the widget. Needs Scriptable 1.8 and iOS 27.2 or later. Turn it off to use a background image instead. Older versions of iOS always use the image.",
+        get: (s) => (s.behavior.transparentBackground !== false ? "On" : "Off"),
+        apply: (s, value) => { s.behavior.transparentBackground = value === "On"; },
+        choices: ["On", "Off"],
+      },
+      {
+        label: "🫥 Hide Glass Edge",
+        description: "iOS draws a shiny rim around see-through widgets. This hides most of it on the medium widget. Pick how bright your wallpaper is behind the widget, or Dark at Night if it changes. Dark at Night follows the Dark Hours below. It was made on an iPhone Duo, so turn it off if it looks wrong on yours.",
+        get: (s) => ({ dark: "Dark Wallpaper", medium: "Medium Wallpaper", light: "Light Wallpaper", night: "Dark at Night" })[s.behavior.glassEdge] ?? "Off",
+        apply: (s, value) => { s.behavior.glassEdge = { "Dark Wallpaper": "dark", "Medium Wallpaper": "medium", "Light Wallpaper": "light", "Dark at Night": "night" }[value] ?? "off"; },
+        choices: ["Off", "Dark Wallpaper", "Medium Wallpaper", "Light Wallpaper", "Dark at Night"],
+      },
+      {
         label: "🎨 Background Image",
-        description: "Use a transparent/blurred background image instead of the default system background. Generate one first with the separate \"Transparent & Blurred Widgets\" script (export to Photos or Files), then pick it here. If your Home Screen icon style is already set to \"Clear\" (iOS 26+), skip this entirely — iOS already makes the widget see-through on its own, and stacking this on top of that tends to wash out the pills instead of helping.",
+        description: "A picture to use behind the widget. Make one with More → Create Background or pick one here. Skip this if your Home Screen icons are set to Clear, since iOS already makes the widget see-through.",
         get: (s) => (s.behavior.backgroundImageEnabled ? "Set" : "Not set"),
         apply: (s, value) => { s.behavior.backgroundImageEnabled = value; },
         isBackgroundImagePicker: true,
@@ -4976,7 +6137,7 @@ const SETTINGS_SECTIONS = [
       },
       {
         label: "🌑 Dark Background Image",
-        description: "An optional second background image matching your Home Screen's Dark Mode wallpaper. Generate one with the same \"Transparent & Blurred Widgets\" script's Dark Mode step, then pick it here. Which one shows follows the Dark Background Hours below — if only one of the two is set, that one always shows regardless of time.",
+        description: "A second picture for Dark Mode. Make one with More → Create Background using a Dark Mode screenshot, or pick one here. It shows during the Dark Hours below. If you only set one picture, that one always shows.",
         get: (s) => (s.behavior.darkBackgroundImageEnabled ? "Set" : "Not set"),
         apply: (s, value) => { s.behavior.darkBackgroundImageEnabled = value; },
         isBackgroundImagePicker: true,
@@ -4984,7 +6145,7 @@ const SETTINGS_SECTIONS = [
       },
       {
         label: "🕥 Dark Hours Start",
-        description: "Hour of day (0-23) the Dark Background Image begins showing (instead of the regular one). 20 = 8 PM. Ignored while Use Actual Sunset/Sunrise below is on.",
+        description: "The hour the dark picture starts showing, from 0 to 23. 20 is 8 PM. Ignored when Use Actual Sunset/Sunrise is on.",
         get: (s) => String(s.behavior.darkBackgroundStartHour),
         apply: (s, value) => {
           const hour = Number(value);
@@ -4993,7 +6154,7 @@ const SETTINGS_SECTIONS = [
       },
       {
         label: "🕖 Dark Hours End",
-        description: "Hour of day (0-23) the Dark Background Image stops showing. 7 = 7 AM. Ignored while Use Actual Sunset/Sunrise below is on.",
+        description: "The hour the dark picture stops showing, from 0 to 23. 7 is 7 AM. Ignored when Use Actual Sunset/Sunrise is on.",
         get: (s) => String(s.behavior.darkBackgroundEndHour),
         apply: (s, value) => {
           const hour = Number(value);
@@ -5002,21 +6163,21 @@ const SETTINGS_SECTIONS = [
       },
       {
         label: "🌇 Use Actual Sunset/Sunrise",
-        description: "When on, the Dark Background Image shows from today's real sunset to sunrise (from live weather data) instead of the fixed hours above — matching how iOS's own Automatic Dark Mode schedule usually works. Scriptable can't read the device's actual current Dark Mode state from inside a widget, so this schedule is the closest available substitute.",
+        description: "Shows the dark picture from sunset to sunrise instead of the hours above. Widgets can't tell if your phone is in Dark Mode, so this is the closest match.",
         get: (s) => (s.behavior.darkBackgroundUseSunset ? "On" : "Off"),
         apply: (s, value) => { s.behavior.darkBackgroundUseSunset = value === "On"; },
         choices: ["On", "Off"],
       },
       {
         label: "🌓 Background Text Color",
-        description: "Text color over your background image. White plus the built-in text shadow reads fine on most wallpapers and is the recommended default; switch to Dark for a genuinely bright background. Only matters while a background image is set.",
-        get: (s) => (s.behavior.backgroundImageTextColor === "dark" ? "Dark" : "White"),
-        apply: (s, value) => { s.behavior.backgroundImageTextColor = value === "Dark" ? "dark" : "white"; },
-        choices: ["White", "Dark"],
+        description: "The text color over your wallpaper or picture. White works for most. Pick Dark for a bright wallpaper, or Auto to switch with light and dark mode.",
+        get: (s) => ({ dark: "Dark", auto: "Auto" })[s.behavior.backgroundImageTextColor] ?? "White",
+        apply: (s, value) => { s.behavior.backgroundImageTextColor = value.toLowerCase(); },
+        choices: ["White", "Dark", "Auto"],
       },
       {
         label: "🔅 Background Dimming",
-        description: "Darkens your background image slightly to help text stand out on very bright wallpapers. Off is the default and keeps the widget matching the wallpaper around it exactly — any dimming makes the widget region read as a permanently darker rectangle, which defeats the seamless transparent look. Only matters while a background image is set.",
+        description: "Darkens your background picture a little so the text is easier to read. Leave it off if you want the picture to match your wallpaper exactly.",
         get: (s) => {
           const labels = { off: "Off", subtle: "Subtle", standard: "Standard" };
           return labels[s.behavior.backgroundDimming] ?? "Off";
@@ -5024,8 +6185,6 @@ const SETTINGS_SECTIONS = [
         apply: (s, value) => {
           const internal = { Off: "off", Subtle: "subtle", Standard: "standard" };
           const newDimming = internal[value] ?? "off";
-          // The cached dimmed renders are keyed by opacity, but clearing
-          // eagerly keeps stale files from previous levels from lingering.
           if (newDimming !== s.behavior.backgroundDimming) {
             clearScrimmedBackground("light");
             clearScrimmedBackground("dark");
@@ -5036,21 +6195,21 @@ const SETTINGS_SECTIONS = [
       },
       {
         label: "🩶 Pill Text Color",
-        description: "Pills (the date badge, temperature, etc.) normally use white text on their own colored fill, separately from the setting above. Confirmed by testing: this alone does not fix iOS 26's \"Clear\" Home Screen icon style, which strips pill colors regardless of this setting — see Pill Style below for the Outlined and Plain Text options that avoid the problem. Only matters while a background image is set.",
+        description: "The text color inside the colored badges. Only matters with a background picture. If your icons are set to Clear and the badges look blank, change Pill Style instead.",
         get: (s) => (s.behavior.backgroundImagePillTextColor === "dark" ? "Dark" : "White"),
         apply: (s, value) => { s.behavior.backgroundImagePillTextColor = value === "Dark" ? "dark" : "white"; },
         choices: ["White", "Dark"],
       },
       {
         label: "🖤 Text Shadow",
-        description: "Adds a soft shadow behind every piece of text and pill while a background image is set, so it stays readable regardless of what's behind it. On is recommended, but turn it off if you'd rather have flat text without the halo. Doesn't fix iOS 26's \"Clear\" Home Screen icon style either (see Pill Style below). Only matters while a background image is set.",
+        description: "Adds a soft shadow behind the text so you can read it over any picture. Only matters with a background picture.",
         get: (s) => (s.behavior.backgroundImageTextShadowEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.backgroundImageTextShadowEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
         label: "💊 Pill Style",
-        description: "How data badges (the date, temperature, battery, etc.) render. Filled is the classic solid-color pill. Some Home Screen icon styles (confirmed with iOS 26's \"Clear\" style) strip the color out of filled pills entirely, turning them into blank shapes even without a background image set — switch to Outlined there: a colored border with white text and no fill to strip, confirmed to survive Clear mode while keeping most of the badge look. Plain Text also survives, if you prefer no badges at all.",
+        description: "How the date, temperature and battery badges look. If your icons are set to Clear and the badges look blank, use Outlined or Plain Text.",
         get: (s) => {
           const labels = { filled: "Filled", outlined: "Outlined", text: "Plain Text" };
           return labels[s.behavior.pillStyle] ?? "Filled";
@@ -5063,9 +6222,23 @@ const SETTINGS_SECTIONS = [
       },
       {
         label: "👆 Tap to Open",
-        description: "When on, tapping the widget opens whatever app matches what's currently shown — Calendar for an event, Maps for a nearby place, Weather for weather, Stocks for the recap. Battery, holiday, and reminders have no reliable app to jump to, so those stay non-interactive either way.",
+        description: "Tapping the widget opens the app that matches what it's showing. Calendar for an event, Maps for a place, Weather for weather and Stocks for the recap.",
         get: (s) => (s.behavior.tapToOpenEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.tapToOpenEnabled = value === "On"; },
+        choices: ["On", "Off"],
+      },
+      {
+        label: "✅ Tap Actions",
+        description: "Glance layout, Scriptable 1.8 or later. Tap a reminder to mark it done, or tap the weather to refresh it.",
+        get: (s) => (s.behavior.widgetActionsEnabled !== false ? "On" : "Off"),
+        apply: (s, value) => { s.behavior.widgetActionsEnabled = value === "On"; },
+        choices: ["On", "Off"],
+      },
+      {
+        label: "📊 Progress Bars",
+        description: "Glance layout, Scriptable 1.8 or later. Adds a thin bar for things like time until you leave, chance of rain or battery.",
+        get: (s) => (s.behavior.progressBarsEnabled !== false ? "On" : "Off"),
+        apply: (s, value) => { s.behavior.progressBarsEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
     ],
@@ -5076,11 +6249,9 @@ const SETTINGS_SECTIONS = [
     fields: [
       {
         label: "🔢 Priority Order",
-        description: "The main card shows whichever state highest on this list currently applies. Reorder it to match what you care about (e.g. put Steps above Stocks). Individual on/off toggles elsewhere still apply; this only decides who wins among the ones that are on. Severe weather alerts always stay above everything and can't be demoted.",
+        description: "The highest card on this list that has something to say gets the widget. Move the ones you care about up. Severe weather always stays on top.",
         get: (s) => (s.behavior.priorityOrder ? "Customized" : "Default"),
         apply: (s, value) => {
-          // Storing null for "matches the default" keeps the row reading
-          // "Default" instead of "Customized" after a no-op edit or reset.
           s.behavior.priorityOrder =
             JSON.stringify(value) === JSON.stringify(DEFAULT_PRIORITY_ORDER) ? null : value;
         },
@@ -5088,14 +6259,14 @@ const SETTINGS_SECTIONS = [
       },
       {
         label: "🃏 Secondary Cards",
-        description: "When on, the widget also shows what else currently applies as small tappable chips under the main card — one chip on medium, up to two on large — the way Pixel's own At a Glance pairs its main card with secondary chips. They follow your Priority Order and Pill Style. Small widgets never have the room, so they always show just the main card.",
+        description: "Shows what else is going on in small chips under the main card. One on medium and up to two on large. Small widgets don't have room.",
         get: (s) => (s.behavior.multiCardEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.multiCardEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
         label: "🎂 All-Day Card Cutoff",
-        description: "Birthdays and holidays are true all day, so without a cutoff they'd hold the widget from midnight to midnight and nothing else would get a turn. They lead until this hour, then step aside for whatever else applies. 24 keeps them up all day, 0 turns those cards off entirely.",
+        description: "Birthdays and holidays lead until this hour, then other cards get a turn. 24 keeps them up all day and 0 turns them off.",
         get: (s) => String(s.behavior.allDayCardEndHour),
         apply: (s, value) => {
           const hour = Number(value);
@@ -5104,22 +6275,46 @@ const SETTINGS_SECTIONS = [
         suffix: ":00",
       },
       {
-        label: "🤝 Lock Screen Teamwork",
-        description: "When on, each Lock Screen shape shows a different rung of the priority list instead of all of them repeating the top one: rectangular takes the most important thing, inline the runner-up, circular the third. On a quiet day with only one thing going on they'll agree, since showing a real card beats showing nothing. Widgets pinned via their parameter always show their pin regardless.",
-        get: (s) => (s.behavior.lockTeamworkEnabled ? "On" : "Off"),
-        apply: (s, value) => { s.behavior.lockTeamworkEnabled = value === "On"; },
+        label: "♻️ Card Rotation",
+        description: "Keeps one card from holding the widget all day. After the Hold Time it takes a break for the Rest Time and the next card gets a turn. Rain, arrivals, low battery, the commute, Shortcuts messages and events within the hour never get rotated out.",
+        get: (s) => (s.behavior.cardRotationEnabled ? "On" : "Off"),
+        apply: (s, value) => {
+          const enabled = value === "On";
+          if (!enabled && s.behavior.cardRotationEnabled) clearCacheEntry(CARD_ROTATION_KEY);
+          s.behavior.cardRotationEnabled = enabled;
+        },
         choices: ["On", "Off"],
       },
       {
+        label: "⏱ Card Hold Time",
+        description: "How long one card can lead in a day before it takes a break.",
+        get: (s) => String(s.behavior.cardRotationHoldMinutes),
+        apply: (s, value) => {
+          const minutes = Number(value);
+          if (Number.isFinite(minutes)) s.behavior.cardRotationHoldMinutes = Math.max(Math.round(minutes), MIN_REFRESH_MINUTES);
+        },
+        suffix: "min",
+      },
+      {
+        label: "😴 Card Rest Time",
+        description: "How long a card waits before it can lead again. 0 lets it come back as soon as something else has had a turn.",
+        get: (s) => String(s.behavior.cardRotationRestMinutes),
+        apply: (s, value) => {
+          const minutes = Number(value);
+          if (Number.isFinite(minutes)) s.behavior.cardRotationRestMinutes = Math.max(Math.round(minutes), 0);
+        },
+        suffix: "min",
+      },
+      {
         label: "🌤️ Lock Screen Shows Weather",
-        description: "Turn on if your Lock Screen already has Apple's own weather complication or weather in the line above the clock — there's no way to detect that from code, so this is you telling the widget. Live Context's Lock Screen widgets then skip plain weather and spend the space on something the Lock Screen isn't already showing. Severe weather alerts still come through.",
+        description: "Turn this on if your Lock Screen already has Apple's weather. The Live Context widgets there will show something else instead. Severe weather still comes through.",
         get: (s) => (s.behavior.lockScreenShowsWeather ? "On" : "Off"),
         apply: (s, value) => { s.behavior.lockScreenShowsWeather = value === "On"; },
         choices: ["On", "Off"],
       },
       {
         label: "🧠 Smart Priorities",
-        description: "When on, the widget learns which of your personal stats (steps, sleep, activity, stocks, now playing) tend to have data at which times of day, and sorts just those five among themselves to match — sleep first in the morning, steps in the evening, and so on. They still occupy the same slots in your Priority Order; nothing else ever moves, and safety alerts are untouchable. Everything learned stays in this widget's own local cache, Diagnostics shows exactly what it has learned, and turning this off deletes the learned data.",
+        description: "Learns what time of day you get steps, sleep, activity, stocks and music, then puts those five in a better order. Nothing else moves. What it learns stays on your device, and turning this off deletes it.",
         get: (s) => (s.behavior.smartPrioritiesEnabled ? "On" : "Off"),
         apply: (s, value) => {
           const enabled = value === "On";
@@ -5136,14 +6331,14 @@ const SETTINGS_SECTIONS = [
     fields: [
       {
         label: "🔑 API Key",
-        description: "Your free API key from openweathermap.org. Required to show live weather.",
+        description: "Optional. Weather works without one. Add a free key from openweathermap.org if you'd rather use OpenWeatherMap.",
         get: (s) => s.weather.apiKey,
         apply: (s, value) => { s.weather.apiKey = value; },
         mask: true,
       },
       {
         label: "🏙️ City ID",
-        description: "An OpenWeatherMap city ID for a fixed location. Leave blank to use this device's current location instead.",
+        description: "Needs an OpenWeatherMap key. Sets one city for the weather. Leave it blank to use your location.",
         get: (s) => s.weather.cityId ?? "",
         apply: (s, value) => { s.weather.cityId = value || null; },
         allowBlank: true,
@@ -5151,54 +6346,39 @@ const SETTINGS_SECTIONS = [
       },
       {
         label: "🌡️ Temperature Units",
-        description: "Which temperature scale shows everywhere in the widget — weather, feels-like, forecast highs/lows, the temp-swing alert, all of it.",
+        description: "Fahrenheit or Celsius, everywhere in the widget.",
         get: (s) => {
-          const labels = { imperial: "Fahrenheit", metric: "Celsius", standard: "Kelvin" };
+          const labels = { imperial: "Fahrenheit", metric: "Celsius" };
           return labels[s.weather.units] ?? "Fahrenheit";
         },
         apply: (s, value) => {
-          const internal = { Fahrenheit: "imperial", Celsius: "metric", Kelvin: "standard" };
+          const internal = { Fahrenheit: "imperial", Celsius: "metric" };
           const newUnits = internal[value] ?? "imperial";
-          // Both OpenWeatherMap and Open-Meteo convert server-side, so the
-          // cached responses are only valid under whichever units they were
-          // fetched with — without clearing them, switching this setting
-          // would keep showing the old units until the cache next expires
-          // on its own (up to Cache Limit minutes later).
           if (newUnits !== s.weather.units) {
             clearCacheEntry(WEATHER_CACHE_KEY);
             clearCacheEntry(FORECAST_CACHE_KEY);
           }
           s.weather.units = newUnits;
         },
-        choices: ["Fahrenheit", "Celsius", "Kelvin"],
-      },
-      {
-        label: "🔄 Cache Limit",
-        description: "How many minutes to reuse the last weather fetch before checking again.",
-        get: (s) => String(s.weather.cacheLimitMinutes),
-        apply: (s, value) => {
-          const minutes = Number(value);
-          if (Number.isFinite(minutes)) s.weather.cacheLimitMinutes = minutes;
-        },
-        suffix: "min",
+        choices: ["Fahrenheit", "Celsius"],
       },
       {
         label: "🌦️ Forecast Data",
-        description: "Free daily and 15-minute forecast data from Open-Meteo — no API key needed. Powers the Morning High below, plus the Rain Nowcast, Temp Swing, and UV alerts in the Weather Alerts section; turning this off disables all of them at once.",
+        description: "Free forecast from Open-Meteo, no key needed. Morning High, Rain Nowcast, Temp Swing and UV alerts all need this on.",
         get: (s) => (s.weather.forecastEnabled ? "On" : "Off"),
         apply: (s, value) => { s.weather.forecastEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
         label: "🥵 Feels-Like Temps",
-        description: "When on, the temperature shows as \"Feels 97°F\" instead of the raw reading whenever the feels-like temperature diverges notably (heat index or wind chill days).",
+        description: "Shows \"Feels 97°F\" when it feels a lot different than the real temperature.",
         get: (s) => (s.behavior.feelsLikeEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.feelsLikeEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
         label: "🌅 Morning High",
-        description: "When on, mornings fold today's forecast high into the widget's temperature — e.g. \"86°F ↑96°\" — so you know what the day is heading toward.",
+        description: "Adds today's high to the temperature in the morning, like \"86°F ↑96°\".",
         get: (s) => (s.behavior.morningBriefingEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.morningBriefingEnabled = value === "On"; },
         choices: ["On", "Off"],
@@ -5211,21 +6391,21 @@ const SETTINGS_SECTIONS = [
     fields: [
       {
         label: "🌧️ Active Precipitation",
-        description: "When on, rain or snow that's happening right now takes over the widget instead of the default greeting.",
+        description: "Rain or snow takes over the widget while it's falling.",
         get: (s) => (s.behavior.weatherAlertEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.weatherAlertEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
         label: "☔️ Rain Nowcast",
-        description: "Shows an urgent \"Rain starting in N mins\" countdown before it arrives, from Open-Meteo's free 15-minute forecast. Overrides even an upcoming event.",
+        description: "Counts down to rain that's about to start, like \"Rain starting in 10 mins\". This shows ahead of your next event.",
         get: (s) => (s.behavior.rainNowcastEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.rainNowcastEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
         label: "⏳ Rain Alert Window",
-        description: "How soon rain must be, per the 15-minute forecast, to trigger the urgent alert.",
+        description: "How soon the rain has to be before the countdown shows.",
         get: (s) => String(s.behavior.rainNowcastLookaheadMinutes),
         apply: (s, value) => {
           const minutes = Number(value);
@@ -5234,15 +6414,56 @@ const SETTINGS_SECTIONS = [
         suffix: "min",
       },
       {
+        label: "🌇 Sunset Countdown",
+        description: "Counts down the last bit of daylight, like \"Sunset in 40 min\".",
+        get: (s) => (s.behavior.sunsetAlertEnabled ? "On" : "Off"),
+        apply: (s, value) => { s.behavior.sunsetAlertEnabled = value === "On"; },
+        choices: ["On", "Off"],
+      },
+      {
+        label: "⏳ Sunset Lead Time",
+        description: "How long before sunset the countdown starts. The last 60 minutes are called golden hour.",
+        get: (s) => String(s.behavior.sunsetLeadMinutes),
+        apply: (s, value) => {
+          const minutes = Number(value);
+          if (Number.isFinite(minutes)) s.behavior.sunsetLeadMinutes = clamp(Math.round(minutes), 5, 240);
+        },
+        suffix: "min",
+      },
+      {
+        label: "🌂 Weather at Events",
+        description: "Warns you when rain is likely or it'll be 95°F (35°C) or hotter at an event today, like \"Rain likely for Soccer · 70% at 5:00 PM\". Only works for events with a location. Uses the same rain chance as Rain Later Today.",
+        get: (s) => (s.behavior.eventWeatherEnabled ? "On" : "Off"),
+        apply: (s, value) => { s.behavior.eventWeatherEnabled = value === "On"; },
+        choices: ["On", "Off"],
+      },
+      {
+        label: "☂️ Rain Later Today",
+        description: "Tells you in the morning if rain is likely later in the day.",
+        get: (s) => (s.behavior.rainLaterEnabled ? "On" : "Off"),
+        apply: (s, value) => { s.behavior.rainLaterEnabled = value === "On"; },
+        choices: ["On", "Off"],
+      },
+      {
+        label: "💧 Rain Later Threshold",
+        description: "The chance of rain needed before the morning warning shows.",
+        get: (s) => String(s.behavior.rainLaterThresholdPercent),
+        apply: (s, value) => {
+          const percent = Number(value);
+          if (Number.isFinite(percent)) s.behavior.rainLaterThresholdPercent = clamp(Math.round(percent), 1, 100);
+        },
+        suffix: "%",
+      },
+      {
         label: "🚨 Severe Weather Alerts",
-        description: "When on, an active Severe or Extreme alert from the National Weather Service takes over the widget — above everything else, including High-Value Alerts. Free, no extra API key, but US locations only.",
+        description: "A Severe or Extreme alert from the National Weather Service takes over the widget. US only.",
         get: (s) => (s.weather.severeAlertsEnabled ? "On" : "Off"),
         apply: (s, value) => { s.weather.severeAlertsEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
         label: "⏱️ Alert Prominent Window",
-        description: "How many minutes a new severe alert takes over the entire widget before demoting to a small note under whatever's normally showing. A multi-hour Watch shouldn't block the widget the whole time.",
+        description: "How many minutes a new severe alert fills the widget. After that it's a small note under the main card.",
         get: (s) => String(s.weather.severeAlertProminentMinutes),
         apply: (s, value) => {
           const minutes = Number(value);
@@ -5252,14 +6473,14 @@ const SETTINGS_SECTIONS = [
       },
       {
         label: "🌡️ Temp Swing Alert",
-        description: "When on, evenings get a heads-up if tomorrow's high swings hard against today's — \"Colder Tomorrow\" with the new high.",
+        description: "Tells you in the evening if tomorrow will be a lot hotter or colder, like \"Colder Tomorrow\".",
         get: (s) => (s.behavior.tempSwingAlertEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.tempSwingAlertEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
         label: "↕️ Swing Threshold",
-        description: "How many degrees (in your temperature units) tomorrow's high must differ from today's to trigger the Temp Swing alert.",
+        description: "How many degrees tomorrow's high has to change to show the Temp Swing alert.",
         get: (s) => String(s.behavior.tempSwingThresholdDegrees),
         apply: (s, value) => {
           const degrees = Number(value);
@@ -5269,14 +6490,14 @@ const SETTINGS_SECTIONS = [
       },
       {
         label: "☀️ UV Alerts",
-        description: "When on, a daytime heads-up shows when today's max UV index reaches the threshold below.",
+        description: "Shows a warning during the day when the UV index is high.",
         get: (s) => (s.behavior.uvAlertEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.uvAlertEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
         label: "🔆 UV Threshold",
-        description: "UV index at or above which the UV alert shows. 8+ is \"very high\" on the standard scale; 11+ is \"extreme\".",
+        description: "The UV index that shows the warning. 8 is very high and 11 is extreme.",
         get: (s) => String(s.behavior.uvAlertThreshold),
         apply: (s, value) => {
           const uv = Number(value);
@@ -5285,14 +6506,14 @@ const SETTINGS_SECTIONS = [
       },
       {
         label: "😮‍💨 Air Quality Alerts",
-        description: "When on, the widget flags unhealthy air using Open-Meteo's free air-quality data (US AQI scale).",
+        description: "Shows a warning when the air is unhealthy. Uses the US AQI scale.",
         get: (s) => (s.behavior.aqiAlertEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.aqiAlertEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
         label: "🫁 AQI Threshold",
-        description: "US AQI at or above which the alert shows. 101 = unhealthy for sensitive groups, 151 = unhealthy for everyone.",
+        description: "The AQI that shows the warning. 101 is unhealthy for sensitive groups and 151 is unhealthy for everyone.",
         get: (s) => String(s.behavior.aqiAlertThreshold),
         apply: (s, value) => {
           const aqi = Number(value);
@@ -5307,14 +6528,14 @@ const SETTINGS_SECTIONS = [
     fields: [
       {
         label: "📈 Market Recap",
-        description: "When on, the widget shows your tickers' closing prices for a while after the US market closes (4 PM Eastern, weekdays), then returns to normal.",
+        description: "Shows your stocks for a while after the US market closes at 4 PM Eastern on weekdays.",
         get: (s) => (s.stocks.enabled ? "On" : "Off"),
         apply: (s, value) => { s.stocks.enabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
         label: "💹 Tickers",
-        description: "Up to 4 stock symbols, comma-separated — e.g. AAPL, TSLA, MSFT, VOO. Leave blank to clear (which also disables the recap).",
+        description: "Up to 4 stock symbols with commas between them, like AAPL, TSLA, MSFT, VOO. Leave it blank to turn the recap off.",
         get: (s) => s.stocks.tickers.join(", "),
         apply: (s, value) => {
           s.stocks.tickers = value
@@ -5328,7 +6549,7 @@ const SETTINGS_SECTIONS = [
       },
       {
         label: "⏱️ Display Window",
-        description: "How many minutes after market close the recap stays on the widget before it returns to normal.",
+        description: "How many minutes the recap stays up after the market closes.",
         get: (s) => String(s.stocks.displayMinutes),
         apply: (s, value) => {
           const minutes = Number(value);
@@ -5344,19 +6565,19 @@ const SETTINGS_SECTIONS = [
     fields: [
       {
         label: "👤 Your Name",
-        description: "Shown in the widget's greeting, e.g. \"Good morning, Alex\".",
+        description: "Used in the greeting, like \"Good morning, Alex\".",
         get: (s) => s.user.name,
         apply: (s, value) => { s.user.name = value; },
       },
       {
         label: "🌐 Locale",
-        description: "Controls how the date is formatted, e.g. en-US or en-GB.",
+        description: "How the date is written, like en-US or en-GB.",
         get: (s) => s.user.locale,
         apply: (s, value) => { s.user.locale = value; },
       },
       {
         label: "🎂 Birthday",
-        description: "Your birthday as MM-DD, e.g. 03-15. Shows a personalized \"Happy Birthday\" message all day, every year, instead of the usual greeting. Leave blank to disable.",
+        description: "Your birthday as MM-DD, like 03-15. You'll get a birthday message that day. Leave it blank to turn it off.",
         get: (s) => s.user.birthday ?? "",
         apply: (s, value) => {
           if (value === "") { s.user.birthday = null; return; }
@@ -5367,7 +6588,7 @@ const SETTINGS_SECTIONS = [
       },
       {
         label: "🗓️ Show Date",
-        description: "Shows the date in the default view. Off by default on iPad, since its status bar already shows the date.",
+        description: "Shows the date. It's off on iPad to start, since the status bar already has it.",
         get: (s) => (s.behavior.showDate ? "On" : "Off"),
         apply: (s, value) => { s.behavior.showDate = value === "On"; },
         choices: ["On", "Off"],
@@ -5380,7 +6601,7 @@ const SETTINGS_SECTIONS = [
     fields: [
       {
         label: "🗂️ Calendars",
-        description: "Which calendars to include when looking for upcoming events. Applies to all calendars if none are selected.",
+        description: "The calendars to check for events. If you don't pick any, it checks all of them.",
         get: (s) => {
           const ids = s.behavior.calendarIds ?? [];
           return ids.length === 0 ? "All calendars" : `${ids.length} selected`;
@@ -5390,14 +6611,18 @@ const SETTINGS_SECTIONS = [
       },
       {
         label: "🧑‍💼 Work Schedule Calendar",
-        description: "The specific calendar your work shifts actually appear on (a scheduling app's synced calendar, a shared calendar, etc.). When set, the morning commute estimate only shows on days with a real shift on this calendar — not just any weekday morning. Leave as None to fall back to assuming every weekday morning could be a work day.",
-        get: (s) => (s.location.workScheduleCalendarId ? "Set" : "Not set"),
-        apply: (s, value) => { s.location.workScheduleCalendarId = value; },
+        description: "The calendar your work shifts are on. When it's set, the morning commute only shows on days you have a shift. If that calendar goes missing, the commute stays hidden until you pick it again. Leave it as None to use Work Days.",
+        get: (s) => (s.location.workScheduleCalendarId ? s.location.workScheduleCalendarTitle || "Set" : "Not set"),
+        // `value` is the picked Calendar, or null for None.
+        apply: (s, value) => {
+          s.location.workScheduleCalendarId = value?.identifier ?? "";
+          s.location.workScheduleCalendarTitle = value?.title ?? "";
+        },
         isSingleCalendarPicker: true,
       },
       {
         label: "📅 Event Lookahead",
-        description: "How many hours ahead to check your calendar for an event to feature on the widget.",
+        description: "How many hours ahead to look for your next event.",
         get: (s) => String(s.behavior.eventLookaheadHours),
         apply: (s, value) => {
           const hours = Number(value);
@@ -5407,31 +6632,72 @@ const SETTINGS_SECTIONS = [
       },
       {
         label: "🔔 Event Alerts",
-        description: "When on, an upcoming calendar event takes over the widget with a countdown.",
+        description: "Your next event takes over the widget with a countdown.",
         get: (s) => (s.behavior.eventAlertEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.eventAlertEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
         label: "⭐️ High-Value Alerts",
-        description: "When on, an event whose title matches a keyword below jumps to the very top of the widget — above rain, above everything — regardless of the Event Lookahead or Event Alerts settings.",
+        description: "Events with one of the keywords below go to the top of the widget, even above rain.",
         get: (s) => (s.behavior.highValueEventAlertEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.highValueEventAlertEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
-        label: "🔭 High-Value Lookahead",
-        description: "How far ahead to search specifically for high-value keyword matches — separate from, and usually wider than, Event Lookahead.",
-        get: (s) => String(s.behavior.highValueLookaheadHours),
+        label: "⚠️ Double-Booked Alerts",
+        description: "Tells you when two events today overlap, like \"Double-booked 2:00 PM\". Skips anything over three hours, like a work shift, and overlaps under five minutes.",
+        get: (s) => (s.behavior.conflictAlertEnabled ? "On" : "Off"),
+        apply: (s, value) => { s.behavior.conflictAlertEnabled = value === "On"; },
+        choices: ["On", "Off"],
+      },
+      {
+        label: "📆 Today's Events Only",
+        description: "Keeps tomorrow's events off today's widget, including the Coming up list and the Wind Down preview. Turn it off if you want to see tomorrow morning's events today.",
+        get: (s) => (s.behavior.sameDayEventsOnly ? "On" : "Off"),
+        apply: (s, value) => { s.behavior.sameDayEventsOnly = value === "On"; },
+        choices: ["On", "Off"],
+      },
+      {
+        label: "🏃 Leave-By Alerts",
+        description: "Works out when to leave for your next event, like \"Leave in 6 min\". It uses the driving time plus the buffer below. Needs Location, and stays hidden if it can't get a real route. Tap it for directions.",
+        get: (s) => (s.behavior.leaveByAlertEnabled ? "On" : "Off"),
+        apply: (s, value) => { s.behavior.leaveByAlertEnabled = value === "On"; },
+        choices: ["On", "Off"],
+      },
+      {
+        label: "🅿️ Leave-By Buffer",
+        description: "Extra minutes for parking and walking in.",
+        get: (s) => String(s.behavior.leaveByBufferMinutes),
+        apply: (s, value) => {
+          const minutes = Number(value);
+          if (Number.isFinite(minutes)) s.behavior.leaveByBufferMinutes = Math.max(Math.round(minutes), 0);
+        },
+        suffix: "min",
+      },
+      {
+        label: "⏰ Leave-By Lead Time",
+        description: "How long before you need to leave the alert starts showing. It stays up if you're running late.",
+        get: (s) => String(s.behavior.leaveByLeadMinutes),
+        apply: (s, value) => {
+          const minutes = Number(value);
+          if (Number.isFinite(minutes)) s.behavior.leaveByLeadMinutes = Math.max(Math.round(minutes), 1);
+        },
+        suffix: "min",
+      },
+      {
+        label: "📣 High-Value Display Window",
+        description: "How close a keyword event has to be before it takes over the widget. This keeps a flight three days away from sitting there the whole time.",
+        get: (s) => String(s.behavior.highValueDisplayHours),
         apply: (s, value) => {
           const hours = Number(value);
-          if (Number.isFinite(hours)) s.behavior.highValueLookaheadHours = hours;
+          if (Number.isFinite(hours)) s.behavior.highValueDisplayHours = Math.max(hours, 0);
         },
         suffix: "hr",
       },
       {
         label: "🏷️ High-Value Keywords",
-        description: "Comma-separated keywords or regex patterns (case-insensitive) that trigger a High-Value Alert. Leave blank to clear the list.",
+        description: "Words to look for in event titles, with commas between them. Regex works too. Leave it blank to clear the list.",
         get: (s) => s.behavior.highValueKeywords.join(", "),
         apply: (s, value) => {
           s.behavior.highValueKeywords = value
@@ -5442,58 +6708,72 @@ const SETTINGS_SECTIONS = [
         allowBlank: true,
       },
       {
-        label: "🚶 Arrival Message Linger",
-        description: "How many minutes after an event's start time the \"Welcome to...\" arrival message keeps showing, once you've arrived at its location.",
-        get: (s) => String(s.behavior.arrivalMessageLingerMinutes),
-        apply: (s, value) => {
-          const minutes = Number(value);
-          if (Number.isFinite(minutes)) s.behavior.arrivalMessageLingerMinutes = Math.max(minutes, 0);
-        },
-        suffix: "min",
-      },
-      {
         label: "🚗 Time-to-Leave Estimate",
-        description: "When on, your featured event shows \"~N min away\" alongside its countdown, using a real driving route (via the free OSRM routing service). No live traffic data, and if the route lookup fails it falls back to straight-line distance at the assumed speed below.",
+        description: "Shows the driving time next to your event, like \"~12 min away\". It doesn't know about traffic. If the route can't be found, it guesses from the distance and the speed below.",
         get: (s) => (s.behavior.travelEstimateEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.travelEstimateEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
-        label: "🏎️ Assumed Travel Speed",
-        description: "Fallback speed for when the road-route lookup fails and travel times revert to straight-line distance — lower it for city/walking-heavy days, raise it for highway commutes.",
-        get: (s) => String(s.behavior.assumedTravelSpeedMph),
-        apply: (s, value) => {
-          const mph = Number(value);
-          if (Number.isFinite(mph)) s.behavior.assumedTravelSpeedMph = Math.max(mph, 1);
-        },
-        suffix: "mph",
+        label: "✨ Little Moments",
+        description: "Minimal layout only. A small surprise now and then, like a full moon, Friday afternoon or the longest day of the year.",
+        get: (s) => (s.behavior.littleMomentsEnabled !== false ? "On" : "Off"),
+        apply: (s, value) => { s.behavior.littleMomentsEnabled = value === "On"; },
+        choices: ["On", "Off"],
       },
       {
         label: "🎉 Holiday Greetings",
-        description: "When on, a recognized US holiday (Christmas, Thanksgiving, July 4th, etc.) gets its own greeting for the day.",
+        description: "US holidays like Christmas, Thanksgiving and July 4th get their own greeting.",
         get: (s) => (s.behavior.holidayAlertEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.holidayAlertEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
         label: "🎂 Contacts' Birthdays",
-        description: "When on, a birthday today on your Contacts \"Birthdays\" calendar takes over the widget. Uses the same Calendar access as everything else here — no separate Contacts permission.",
+        description: "Shows when someone in your Contacts has a birthday today. Uses your Birthdays calendar, so it only needs Calendar access.",
         get: (s) => (s.behavior.contactBirthdaysEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.contactBirthdaysEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
         label: "✅ Reminders Due",
-        description: "When on, overdue or due-today Reminders take over the widget. Off by default — turn on only if you want that surfaced here, since routine daily reminders would otherwise show constantly.",
+        description: "Shows a reminder around the time it's due. The two settings below control how early it shows and how long it stays.",
         get: (s) => (s.behavior.reminderAlertEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.reminderAlertEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
+        label: "⏳ Reminder Lead Time",
+        description: "How long before it's due a reminder shows up. 0 waits until it's due. Reminders without a time show on the day they're due.",
+        get: (s) => String(s.behavior.reminderLeadHours),
+        apply: (s, value) => {
+          const hours = Number(value);
+          if (Number.isFinite(hours)) s.behavior.reminderLeadHours = Math.max(hours, 0);
+        },
+        suffix: "hr",
+      },
+      {
+        label: "⌛️ Reminder Overdue Window",
+        description: "How long a reminder stays up after it's due.",
+        get: (s) => String(s.behavior.reminderOverdueHours),
+        apply: (s, value) => {
+          const hours = Number(value);
+          if (Number.isFinite(hours)) s.behavior.reminderOverdueHours = Math.max(hours, 0);
+        },
+        suffix: "hr",
+      },
+      {
         label: "🗒 Agenda on Large Widget",
-        description: "When on, the large widget adds a short \"Coming up\" list of your next few events beneath whatever it's currently showing (except during a severe weather alert, which stays focused). Small and medium widgets are unaffected — they don't have the room.",
+        description: "Adds a Coming up list of your next few events to the large widget. It hides during severe weather.",
         get: (s) => (s.behavior.largeAgendaEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.largeAgendaEnabled = value === "On"; },
+        choices: ["On", "Off"],
+      },
+      {
+        label: "☑️ Reminder Checklist",
+        description: "Large and iPhone Duo widgets in the Glance layout. Lists today's reminders and any you missed. Tap one to mark it done. Needs Scriptable 1.8 and Reminders access. If it never shows, run Check Permissions from the menu.",
+        get: (s) => (s.behavior.reminderChecklistEnabled !== false ? "On" : "Off"),
+        apply: (s, value) => { s.behavior.reminderChecklistEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
     ],
@@ -5504,7 +6784,7 @@ const SETTINGS_SECTIONS = [
     fields: [
       {
         label: "🔋 Low Battery Threshold",
-        description: "Battery percentage (0-100) at or below which the widget flags low battery.",
+        description: "The battery percent that counts as low, from 0 to 100.",
         get: (s) => String(Math.round(s.behavior.lowBatteryThreshold * 100)),
         apply: (s, value) => {
           const percent = Number(value);
@@ -5514,14 +6794,14 @@ const SETTINGS_SECTIONS = [
       },
       {
         label: "🔌 Battery Alerts",
-        description: "When on, a low, non-charging battery takes over the widget.",
+        description: "Shows a warning when your battery is low and not charging.",
         get: (s) => (s.behavior.batteryAlertEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.batteryAlertEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
         label: "⚡️ Battery Shortcut",
-        description: "Name of a Shortcut to run when you tap the widget during a low-battery alert — e.g. one that turns on Low Power Mode. Must match a real Shortcut's name exactly. Leave blank for no tap action.",
+        description: "A Shortcut to run when you tap the low battery warning, like one that turns on Low Power Mode. Type its name exactly. Leave it blank for nothing.",
         get: (s) => s.behavior.batteryShortcutName,
         apply: (s, value) => { s.behavior.batteryShortcutName = value; },
         allowBlank: true,
@@ -5535,14 +6815,14 @@ const SETTINGS_SECTIONS = [
     fields: [
       {
         label: "🌙 Wind Down Mode",
-        description: "When on, the widget shows a minimal dark reminder instead of its normal content during the night window below.",
+        description: "Switches to a simple dark screen at night, during the hours below.",
         get: (s) => (s.behavior.windDownEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.windDownEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
         label: "🕥 Start Hour",
-        description: "Hour of day (0-23) wind-down mode begins. 22 = 10 PM.",
+        description: "The hour Wind Down starts, from 0 to 23. 22 is 10 PM.",
         get: (s) => String(s.behavior.windDownStartHour),
         apply: (s, value) => {
           const hour = Number(value);
@@ -5551,7 +6831,7 @@ const SETTINGS_SECTIONS = [
       },
       {
         label: "🕔 End Hour",
-        description: "Hour of day (0-23) wind-down mode ends. 5 = 5 AM.",
+        description: "The hour Wind Down ends, from 0 to 23. 5 is 5 AM.",
         get: (s) => String(s.behavior.windDownEndHour),
         apply: (s, value) => {
           const hour = Number(value);
@@ -5560,27 +6840,27 @@ const SETTINGS_SECTIONS = [
       },
       {
         label: "🌇 Use Actual Sunset",
-        description: "When on, wind-down begins at today's real sunset hour (from live weather data) instead of the fixed Start Hour above.",
+        description: "Starts Wind Down at sunset instead of the Start Hour above.",
         get: (s) => (s.behavior.windDownUseSunset ? "On" : "Off"),
         apply: (s, value) => { s.behavior.windDownUseSunset = value === "On"; },
         choices: ["On", "Off"],
       },
       {
         label: "💬 Message",
-        description: "The fallback reminder shown during wind-down mode, when there's no charge warning, weather heads-up, or tomorrow preview to show instead.",
+        description: "What Wind Down says when there's nothing else to show.",
         get: (s) => s.behavior.windDownMessage,
         apply: (s, value) => { s.behavior.windDownMessage = value; },
       },
       {
         label: "🔋 Charge Reminder",
-        description: "When on, wind-down reminds you to charge if the battery is at or below the threshold below and not already plugged in.",
+        description: "Reminds you at night to charge if your battery is low and not plugged in.",
         get: (s) => (s.behavior.windDownChargeReminderEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.windDownChargeReminderEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
         label: "🪫 Charge Threshold",
-        description: "Battery percentage at or below which the wind-down charge reminder shows. Higher than the daytime Low Battery threshold, since the battery has to last the whole night.",
+        description: "The battery percent that shows the charge reminder. It's higher than the daytime one so your phone lasts the night.",
         get: (s) => String(s.behavior.windDownChargeThresholdPercent),
         apply: (s, value) => {
           const percent = Number(value);
@@ -5590,21 +6870,21 @@ const SETTINGS_SECTIONS = [
       },
       {
         label: "📅 Tomorrow Preview",
-        description: "When on, wind-down shows tomorrow's first calendar event — \"First up: Standup at 9:00 AM\" — so you know what you're waking up to.",
+        description: "Shows your first event tomorrow, like \"First up: Standup at 9:00 AM\".",
         get: (s) => (s.behavior.windDownTomorrowEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.windDownTomorrowEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
         label: "🌘 Moon Phase Icon",
-        description: "When on, clear nights use tonight's actual moon phase as the wind-down icon instead of a generic moon.",
+        description: "Shows tonight's real moon phase on clear nights.",
         get: (s) => (s.behavior.windDownMoonPhaseEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.windDownMoonPhaseEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
         label: "🌙 Wind Down Shortcut",
-        description: "Name of a Shortcut to run when you tap the widget during wind-down — e.g. a bedtime routine. Must match a real Shortcut's name exactly. Leave blank to just open Weather instead.",
+        description: "A Shortcut to run when you tap the widget during Wind Down, like a bedtime routine. Type its name exactly. Leave it blank to open Weather.",
         get: (s) => s.behavior.windDownShortcutName,
         apply: (s, value) => { s.behavior.windDownShortcutName = value; },
         allowBlank: true,
@@ -5618,14 +6898,14 @@ const SETTINGS_SECTIONS = [
     fields: [
       {
         label: "🧭 Geofence Alert",
-        description: "When on, shows a context block whenever you're near one of the addresses below. Requires Location permission; silently does nothing if it's denied.",
+        description: "Lets the widget know when you're near one of the addresses below. Needs Location.",
         get: (s) => (s.location.geofenceEnabled ? "On" : "Off"),
         apply: (s, value) => { s.location.geofenceEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
         label: "📏 Radius",
-        description: "How close you must be to an address below, in meters, to trigger the alert.",
+        description: "How close you have to be to an address, in meters.",
         get: (s) => String(s.location.radiusMeters),
         apply: (s, value) => {
           const radius = Number(value);
@@ -5635,14 +6915,14 @@ const SETTINGS_SECTIONS = [
       },
       {
         label: "🪧 Place Card",
-        description: "What being at Home/Work/Gym does. Context Only (recommended): the widget never announces where you are — you know — but Smart Priorities uses the place to learn what you actually want to see there. Show Card: the old behavior, an \"At Home · since 9:02\" card and chip.",
+        description: "What happens when you're at Home, Work or the Gym. Context Only doesn't show the place, but Smart Priorities can learn from it. Show Card adds a card like \"At Home · since 9:02\".",
         get: (s) => (s.location.placeCardMode === "show" ? "Show Card" : "Context Only"),
         apply: (s, value) => { s.location.placeCardMode = value === "Show Card" ? "show" : "context"; },
         choices: ["Context Only", "Show Card"],
       },
       {
         label: "⏳ Place Card Duration",
-        description: "How many minutes the \"At Home/Work/Gym\" card stays on the widget after you arrive, before making room for other info. You're still there — the widget just stops repeating it. 0 keeps it up for the whole visit. Only applies while Place Card is set to Show Card.",
+        description: "How many minutes the place card stays up after you arrive. 0 keeps it up the whole time. Only matters when Place Card is set to Show Card.",
         get: (s) => String(s.location.geofenceLingerMinutes),
         apply: (s, value) => {
           const minutes = Number(value);
@@ -5652,7 +6932,7 @@ const SETTINGS_SECTIONS = [
       },
       {
         label: "🏠 Home Address",
-        description: "Street address to check for the Home geofence, e.g. \"123 Main St, Springfield\". Geocoded and cached on first use. Leave blank to skip. If the address won't resolve (Diagnostics will say so, or the distance looks wrong), paste coordinates instead: long-press the spot in the Maps app and copy the two numbers, e.g. \"35.4676, -97.5164\".",
+        description: "Your home address, like \"123 Main St, Springfield\". Leave it blank to skip. If it can't be found, long-press the spot in Maps and paste the two numbers instead, like \"40.7128, -74.0060\".",
         get: (s) => s.location.homeAddress,
         apply: (s, value) => { s.location.homeAddress = value; },
         allowBlank: true,
@@ -5660,7 +6940,7 @@ const SETTINGS_SECTIONS = [
       },
       {
         label: "🏢 Work Address",
-        description: "Street address to check for the Work geofence, and the destination for the Morning Commute estimate below. Leave blank to skip. If the address won't resolve (Diagnostics will say so, or the distance looks wrong), paste coordinates instead: long-press the spot in the Maps app and copy the two numbers, e.g. \"35.4676, -97.5164\".",
+        description: "Your work address, also used for the Morning Commute. Leave it blank to skip. If it can't be found, long-press the spot in Maps and paste the two numbers instead, like \"40.7128, -74.0060\".",
         get: (s) => s.location.workAddress,
         apply: (s, value) => { s.location.workAddress = value; },
         allowBlank: true,
@@ -5668,14 +6948,33 @@ const SETTINGS_SECTIONS = [
       },
       {
         label: "🚗 Morning Commute",
-        description: "When on, weekday mornings show the driving time to your Work address using a real road route (via the free OSRM routing service; straight-line fallback if it's unreachable). No live traffic data. Skips itself once you're at work.",
+        description: "Shows the driving time to work on work mornings. It doesn't know about traffic, and it goes away once you're there. Pick the days in Work Days below.",
         get: (s) => (s.behavior.commuteEstimateEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.commuteEstimateEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
+        label: "🏠 Commute Home",
+        description: "Shows the driving time home from 3 to 7 PM while you're at work. Needs Morning Commute, a Home address and Geofence Alert turned on.",
+        get: (s) => (s.behavior.eveningCommuteEnabled ? "On" : "Off"),
+        apply: (s, value) => { s.behavior.eveningCommuteEnabled = value === "On"; },
+        choices: ["On", "Off"],
+      },
+      {
+        label: "📅 Work Days",
+        description: "The days the Morning Commute can show. If your schedule changes every week, set a Work Schedule Calendar under Calendar & Events instead.",
+        get: (s) => {
+          const days = s.location.workDays;
+          if (!Array.isArray(days) || days.length === 0) return "Mon to Fri";
+          if (days.length === 7) return "Every day";
+          return days.map((day) => WEEKDAY_NAMES[day]).join(", ");
+        },
+        isWorkDayPicker: true,
+        apply: (s, value) => { s.location.workDays = value; },
+      },
+      {
         label: "🏋️ Gym Address",
-        description: "Street address to check for the Gym geofence. Leave blank to skip. If the address won't resolve (Diagnostics will say so, or the distance looks wrong), paste coordinates instead: long-press the spot in the Maps app and copy the two numbers, e.g. \"35.4676, -97.5164\".",
+        description: "Your gym's address. Leave it blank to skip. If it can't be found, long-press the spot in Maps and paste the two numbers instead, like \"40.7128, -74.0060\".",
         get: (s) => s.location.gymAddress,
         apply: (s, value) => { s.location.gymAddress = value; },
         allowBlank: true,
@@ -5689,143 +6988,70 @@ const SETTINGS_SECTIONS = [
     fields: [
       {
         label: "🚶 Instant Arrival",
-        description: "When on, a fresh \"arrived\" flag from a Shortcuts \"Arrive at Location\" automation takes over the widget immediately, instead of waiting for the normal Geofence Alert to next poll your location.",
+        description: "Lets a Shortcuts Arrive automation tell the widget you're there right away.",
         get: (s) => (s.behavior.shortcutArrivalEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.shortcutArrivalEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
-        label: "⏱️ Arrival Freshness",
-        description: "How many minutes an arrival flag from Shortcuts stays valid before being ignored as stale.",
-        get: (s) => String(s.behavior.shortcutArrivalFreshMinutes),
-        apply: (s, value) => {
-          const minutes = Number(value);
-          if (Number.isFinite(minutes)) s.behavior.shortcutArrivalFreshMinutes = Math.max(minutes, 1);
-        },
-        suffix: "min",
-      },
-      {
         label: "👟 Step Count",
-        description: "When on, today's step count (fed in from a Shortcut using the Health app's \"Find Health Samples\" action) shows on the widget when nothing more important is happening. Scriptable has no Health app API of its own — this only ever works via a Shortcut.",
+        description: "Shows today's steps when nothing else is going on. Needs a Shortcut, since Scriptable can't read Health.",
         get: (s) => (s.behavior.shortcutStepsEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.shortcutStepsEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
-        label: "⏱️ Steps Freshness",
-        description: "How many minutes a step count from Shortcuts stays valid before being ignored as stale.",
-        get: (s) => String(s.behavior.shortcutStepsFreshMinutes),
-        apply: (s, value) => {
-          const minutes = Number(value);
-          if (Number.isFinite(minutes)) s.behavior.shortcutStepsFreshMinutes = Math.max(minutes, 1);
-        },
-        suffix: "min",
-      },
-      {
         label: "🌦️ Shortcuts Weather",
-        description: "When on, a fresh weather reading from a Shortcut (e.g. Apple's own \"Get Current Weather\") is used instead of the OpenWeatherMap fetch. Severe alerts, the Open-Meteo forecast, and air quality all need real coordinates, which Shortcuts weather doesn't provide — those features simply sit out while this is active.",
+        description: "Uses weather from a Shortcut, like Apple's own, instead of the usual source. Severe alerts, the forecast and air quality don't work while it's in use.",
         get: (s) => (s.behavior.shortcutWeatherEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.shortcutWeatherEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
-        label: "⏱️ Weather Freshness",
-        description: "How many minutes a weather reading from Shortcuts stays valid before this widget falls back to its own OpenWeatherMap fetch.",
-        get: (s) => String(s.behavior.shortcutWeatherFreshMinutes),
-        apply: (s, value) => {
-          const minutes = Number(value);
-          if (Number.isFinite(minutes)) s.behavior.shortcutWeatherFreshMinutes = Math.max(minutes, 1);
-        },
-        suffix: "min",
-      },
-      {
         label: "😴 Sleep",
-        description: "When on, last night's sleep total (fed in from a Shortcut summing the Health app's sleep samples) shows on the widget when nothing more important is happening. Scriptable has no Health app API of its own — this only ever works via a Shortcut.",
+        description: "Shows last night's sleep when nothing else is going on. Needs a Shortcut, since Scriptable can't read Health.",
         get: (s) => (s.behavior.shortcutSleepEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.shortcutSleepEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
-        label: "⏱️ Sleep Freshness",
-        description: "How many minutes a sleep reading from Shortcuts stays valid before being ignored as stale. It's a once-a-night stat, so this is normally set much higher than the other freshness windows here.",
-        get: (s) => String(s.behavior.shortcutSleepFreshMinutes),
-        apply: (s, value) => {
-          const minutes = Number(value);
-          if (Number.isFinite(minutes)) s.behavior.shortcutSleepFreshMinutes = Math.max(minutes, 1);
-        },
-        suffix: "min",
-      },
-      {
         label: "🏃 Activity Rings",
-        description: "When on, today's Activity rings (fed in from a Shortcut reading the Health app) show on the widget when nothing more important is happening. Exercise minutes, stand hours, and active calories are each independently optional — wire up just the ring(s) you want.",
+        description: "Shows your Activity rings when nothing else is going on. Needs a Shortcut, since Scriptable can't read Health. You can send just the rings you want.",
         get: (s) => (s.behavior.shortcutActivityEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.shortcutActivityEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
-        label: "⏱️ Activity Freshness",
-        description: "How many minutes an Activity reading from Shortcuts stays valid before being ignored as stale.",
-        get: (s) => String(s.behavior.shortcutActivityFreshMinutes),
-        apply: (s, value) => {
-          const minutes = Number(value);
-          if (Number.isFinite(minutes)) s.behavior.shortcutActivityFreshMinutes = Math.max(minutes, 1);
-        },
-        suffix: "min",
+        label: "🔥 Move Goal",
+        description: "Your Move goal in calories. Exercise uses 30 minutes and Stand uses 12 hours. A Shortcut can send its own goals as moveGoal, exerciseGoal and standGoal.",
+        get: (s) => String(s.behavior.activityMoveGoal ?? 500),
+        apply: (s, value) => { s.behavior.activityMoveGoal = parseInt(value, 10) || 500; },
+        choices: ["300", "400", "500", "600", "700", "800", "900", "1000"],
       },
       {
         label: "🎵 Now Playing",
-        description: "When on, the currently playing song/podcast (fed in from a Shortcut using \"Get Currently Playing Media\" or similar) shows on the widget, but only when absolutely nothing else has anything to say — this is the lowest-priority state there is. Scriptable has no media-playback API of its own.",
+        description: "Shows the song or podcast that's playing, but only when there's nothing else to show. Needs a Shortcut.",
         get: (s) => (s.behavior.shortcutNowPlayingEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.shortcutNowPlayingEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
-        label: "⏱️ Now Playing Freshness",
-        description: "How many minutes a Now Playing reading stays valid before being ignored as stale. Kept deliberately short by default, since what's playing changes fast.",
-        get: (s) => String(s.behavior.shortcutNowPlayingFreshMinutes),
-        apply: (s, value) => {
-          const minutes = Number(value);
-          if (Number.isFinite(minutes)) s.behavior.shortcutNowPlayingFreshMinutes = Math.max(minutes, 1);
-        },
-        suffix: "min",
-      },
-      {
         label: "📣 Custom Message",
-        description: "When on, a freeform message from any Shortcut you build (see Live Context Bridge.js's \"message\" type) takes over the widget — for anything not covered by a dedicated type above, like \"Package delivered\" or \"Guest arriving\". Not tied to any specific app.",
+        description: "Lets any Shortcut put a message on the widget, like \"Package delivered\".",
         get: (s) => (s.behavior.shortcutMessageEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.shortcutMessageEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
-        label: "⏱️ Custom Message Freshness",
-        description: "How many minutes a custom message stays valid before being ignored as stale and the widget reverts to its normal content.",
-        get: (s) => String(s.behavior.shortcutMessageFreshMinutes),
-        apply: (s, value) => {
-          const minutes = Number(value);
-          if (Number.isFinite(minutes)) s.behavior.shortcutMessageFreshMinutes = Math.max(minutes, 1);
-        },
-        suffix: "min",
-      },
-      {
         label: "🌙 Focus Awareness",
-        description: "When on, Shortcuts Focus automations can tell the widget which Focus is active (see Live Context Bridge.js's \"focus\" type). A Focus whose name looks sleep-related — Sleep, Bedtime, Wind Down — switches the widget into Wind Down mode regardless of the clock. Build both automations: Focus turns on sends the name, turns off clears it.",
+        description: "Lets the widget know which Focus is on. Sleep, Bedtime or Wind Down switches it to Wind Down mode. You need two Shortcuts automations, one for when the Focus turns on and one for when it turns off.",
         get: (s) => (s.behavior.shortcutFocusEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.shortcutFocusEnabled = value === "On"; },
         choices: ["On", "Off"],
       },
       {
-        label: "⏱️ Focus Freshness",
-        description: "Backstop for a Focus flag whose \"turned off\" automation never fired — after this many minutes it's ignored as stale. The off-automation is what normally clears it.",
-        get: (s) => String(s.behavior.shortcutFocusFreshMinutes),
-        apply: (s, value) => {
-          const minutes = Number(value);
-          if (Number.isFinite(minutes)) s.behavior.shortcutFocusFreshMinutes = Math.max(minutes, 1);
-        },
-        suffix: "min",
-      },
-      {
         label: "⏰ Next Alarm",
-        description: "When on, a Shortcut can feed in your next alarm (see Live Context Bridge.js's \"alarm\" type) and the Wind Down screen shows it — the thing worth double-checking from bed. An alarm whose time has passed is ignored automatically, so there's nothing to clean up.",
+        description: "Shows your next alarm during Wind Down. Needs a Shortcut.",
         get: (s) => (s.behavior.shortcutAlarmEnabled ? "On" : "Off"),
         apply: (s, value) => { s.behavior.shortcutAlarmEnabled = value === "On"; },
         choices: ["On", "Off"],
@@ -5846,37 +7072,7 @@ function fieldDisplayValue(fieldDef, settings) {
   return fieldDef.suffix ? `${raw} ${fieldDef.suffix}` : raw;
 }
 
-// A single-choice action sheet for fields with a fixed set of valid values.
-async function presentChoicePicker(fieldDef) {
-  const alert = new Alert();
-  alert.title = fieldDef.label;
-  alert.message = fieldDef.description;
-  for (const choice of fieldDef.choices) alert.addAction(choice);
-  alert.addCancelAction("Cancel");
-
-  const choice = await alert.presentAlert();
-  return choice === -1 ? null : fieldDef.choices[choice];
-}
-
-// A single labeled text prompt for everything else.
-async function presentTextPrompt(fieldDef, currentValue) {
-  const alert = new Alert();
-  alert.title = fieldDef.label;
-  alert.message = fieldDef.allowBlank
-    ? fieldDef.description
-    : `${fieldDef.description}\n\nLeave blank to keep the current value.`;
-  alert.addTextField(fieldDef.label, currentValue);
-  alert.addAction("Save");
-  alert.addCancelAction("Cancel");
-
-  const choice = await alert.presentAlert();
-  return choice === -1 ? null : alert.textFieldValue(0);
-}
-
-// A multi-select list of every calendar available for events. Tapping a row
-// toggles it (checkbox-style) without closing the screen; only Save & Close
-// commits the selection. Returns an array of selected identifiers, or null
-// if cancelled — mirrors presentSettingsMenu's own save/cancel convention.
+// A multi-select list of every calendar available for events.
 async function presentCalendarPicker(selectedIds) {
   const calendars = await getEventCalendars();
   const selected = new Set(selectedIds ?? []);
@@ -5940,25 +7136,13 @@ async function presentCalendarPicker(selectedIds) {
   await table.present(true);
   if (!saved) return null;
 
-  // Drop any identifier not among the calendars just fetched — a synced
-  // calendar (Google/Exchange/iCloud) can be silently reissued a new
-  // identifier over time, and since this screen can only toggle what's
-  // currently visible, an old identifier for the same-looking calendar
-  // would otherwise linger in the saved list forever, invisible and
-  // unremovable, slowly growing the selection past the real calendar count.
   const currentIds = new Set(calendars.map((c) => c.identifier));
   return Array.from(selected).filter((id) => currentIds.has(id));
 }
 
-// A single-select variant of the calendar picker above — for settings
-// (like the work-schedule calendar) that need exactly one calendar or
-// none, rather than a multi-select set. Tapping a row immediately picks
-// it and dismisses; there's no separate Save step since there's nothing
-// to accumulate. Returns the chosen identifier, "" for "None", or null if
-// dismissed without choosing either.
 async function presentSingleCalendarPicker(currentId, title, subtitle) {
   const calendars = await getEventCalendars();
-  let result = null;
+  let result;
 
   const table = new UITable();
   table.showSeparators = true;
@@ -5978,7 +7162,7 @@ async function presentSingleCalendarPicker(currentId, title, subtitle) {
   const noneCell = noneRow.addText(`${!currentId ? "✅" : "⬜️"} None`);
   noneCell.titleFont = Font.semiboldSystemFont(16);
   noneCell.titleColor = PRIMARY_COLOR;
-  noneRow.onSelect = () => { result = ""; };
+  noneRow.onSelect = () => { result = null; };
   table.addRow(noneRow);
 
   for (const calendar of calendars) {
@@ -5989,7 +7173,7 @@ async function presentSingleCalendarPicker(currentId, title, subtitle) {
     const cell = row.addText(`${isSelected ? "✅" : "⬜️"} ${calendar.title}`);
     cell.titleFont = Font.semiboldSystemFont(16);
     cell.titleColor = PRIMARY_COLOR;
-    row.onSelect = () => { result = calendar.identifier; };
+    row.onSelect = () => { result = calendar; };
     table.addRow(row);
   }
 
@@ -5997,12 +7181,11 @@ async function presentSingleCalendarPicker(currentId, title, subtitle) {
   return result;
 }
 
-// The priority-order editor: every reorderable state listed top (wins
-// first) to bottom, tap a row to move it up one spot. Follows
-// presentCalendarPicker's render()/Save & Close pattern. Returns the new
-// order array, or null if cancelled.
-async function presentPriorityOrderPicker(storedOrder) {
-  const order = normalizePriorityOrder(storedOrder);
+// Tap days to toggle them.
+async function presentWorkDayPicker(storedDays) {
+  const chosen = new Set(
+    Array.isArray(storedDays) && storedDays.length > 0 ? storedDays : DEFAULT_SETTINGS.location.workDays
+  );
   let saved = false;
 
   const table = new UITable();
@@ -6015,46 +7198,43 @@ async function presentPriorityOrderPicker(storedOrder) {
     header.isHeader = true;
     header.height = 76;
     const headerCell = header.addText(
-      "Priority Order",
-      "Tap a row to move it up one spot. The highest match wins. Severe weather alerts always stay above everything."
+      "Work Days",
+      "The mornings the commute estimate is allowed to show. For a rotating shift pattern, use a Work Schedule Calendar instead."
     );
     headerCell.titleFont = Font.boldSystemFont(19);
     headerCell.subtitleFont = Font.systemFont(13);
     headerCell.subtitleColor = SECONDARY_COLOR;
     table.addRow(header);
 
-    order.forEach((key, index) => {
+    for (const day of [1, 2, 3, 4, 5, 6, 0]) {
       const row = new UITableRow();
       row.dismissOnSelect = false;
       row.height = 44;
-      const cell = row.addText(`${index + 1}.  ${PRIORITY_LABELS[key] ?? key}`);
-      cell.titleFont = Font.semiboldSystemFont(16);
-      cell.titleColor = PRIMARY_COLOR;
+      const on = chosen.has(day);
+      const cell = row.addText(`${on ? "✓  " : "    "}${WEEKDAY_NAMES[day]}`);
+      cell.titleFont = on ? Font.semiboldSystemFont(16) : Font.systemFont(16);
+      cell.titleColor = on ? PRIMARY_COLOR : SECONDARY_COLOR;
       row.onSelect = () => {
-        if (index === 0) return;
-        [order[index - 1], order[index]] = [order[index], order[index - 1]];
+        if (chosen.has(day)) chosen.delete(day);
+        else chosen.add(day);
         render();
       };
       table.addRow(row);
-    });
+    }
 
-    const resetRow = new UITableRow();
-    resetRow.dismissOnSelect = false;
-    resetRow.height = 50;
-    const resetCell = resetRow.addText("Reset to Default Order");
-    resetCell.titleFont = Font.semiboldSystemFont(16);
-    resetCell.centerAligned();
-    resetRow.onSelect = () => {
-      order.length = 0;
-      order.push(...DEFAULT_PRIORITY_ORDER);
-      render();
-    };
-    table.addRow(resetRow);
+    if (chosen.size === 0) {
+      const warning = new UITableRow();
+      warning.height = 44;
+      const cell = warning.addText("No days picked, so the commute will never show.");
+      cell.titleFont = Font.systemFont(13);
+      cell.titleColor = Color.orange();
+      table.addRow(warning);
+    }
 
     const saveRow = new UITableRow();
     saveRow.dismissOnSelect = true;
     saveRow.height = 50;
-    const saveCell = saveRow.addText("Save & Close");
+    const saveCell = saveRow.addText("Save");
     saveCell.titleFont = Font.semiboldSystemFont(18);
     saveCell.titleColor = Color.blue();
     saveCell.centerAligned();
@@ -6076,20 +7256,16 @@ async function presentPriorityOrderPicker(storedOrder) {
 
   render();
   await table.present(true);
-  return saved ? order : null;
+  return saved ? [...chosen].sort() : null;
 }
 
-// A small action sheet for the background image: pick a new one from
-// Photos or Files, clear the existing one, or cancel. Returns the new
-// backgroundImageEnabled/darkBackgroundImageEnabled value, or null if
-// cancelled. `variant` is "light" or "dark" — see BACKGROUND_IMAGE_FILENAMES.
 async function presentBackgroundImagePicker(currentlyEnabled, variant) {
   const label = variant === "dark" ? "Dark Background Image" : "Background Image";
   const alert = new Alert();
   alert.title = label;
   alert.message = currentlyEnabled
     ? `A ${variant === "dark" ? "dark " : ""}background image is currently set. Pick a new one to replace it, or clear it to go back to the default background.`
-    : "Pick the image exported by the separate \"Transparent & Blurred Widgets\" script, from wherever you saved it.";
+    : "Pick a background image from Photos or Files. To make one from a Home Screen screenshot, use More → Create Background instead.";
   alert.addAction("Pick From Photos");
   alert.addAction("Pick From Files");
   if (currentlyEnabled) alert.addAction("Clear");
@@ -6116,242 +7292,680 @@ async function presentBackgroundImagePicker(currentlyEnabled, variant) {
   return false;
 }
 
-// True for the common "On"/"Off" choice fields — derived structurally
-// rather than tagged on each field definition, so any current or future
-// on/off field picks up the toggle-style row automatically.
 function isToggleField(fieldDef) {
   return Array.isArray(fieldDef.choices) && fieldDef.choices.length === 2
     && fieldDef.choices.includes("On") && fieldDef.choices.includes("Off");
 }
 
-// Two-level menu: the top level lists categories (one per SETTINGS_SECTIONS
-// entry); tapping one drills into a sub-screen for that category's fields.
-// The sub-screen needs no custom dismiss row — Scriptable adds its own
-// "Close" button whenever a UITable is presented. Edits apply live to the
-// shared settings object, so dismissing a sub-screen never loses anything.
-// On/Off fields render with a colored dot (🟢/🔴) standing in for a toggle
-// switch — UITable has no native switch control — and tapping the row
-// opens the same On/Off picker as any other field. Returns the edited
-// settings only if the user taps "Save & Close" at the top level, or null
-// if they cancel or dismiss without saving.
-async function presentSettingsMenu(currentSettings) {
-  const settings = JSON.parse(JSON.stringify(currentSettings));
-  let saved = false;
+const NATIVE_PICKER_KEYS = ["isCalendarPicker", "isSingleCalendarPicker", "isBackgroundImagePicker", "isPriorityOrderPicker", "isWorkDayPicker"];
 
-  async function editField(fieldDef, onUpdated) {
-    if (fieldDef.isCalendarPicker) {
-      const value = await presentCalendarPicker(settings.behavior.calendarIds);
-      if (value != null) fieldDef.apply(settings, value);
-    } else if (fieldDef.isSingleCalendarPicker) {
-      const value = await presentSingleCalendarPicker(
-        settings.location.workScheduleCalendarId,
-        "Work Schedule Calendar",
-        "Tap the calendar your shifts appear on, or None to turn this off."
-      );
-      if (value != null) fieldDef.apply(settings, value);
-    } else if (fieldDef.isBackgroundImagePicker) {
-      const variant = fieldDef.backgroundImageVariant ?? "light";
-      const currentlyEnabled = variant === "dark" ? settings.behavior.darkBackgroundImageEnabled : settings.behavior.backgroundImageEnabled;
-      const value = await presentBackgroundImagePicker(currentlyEnabled, variant);
-      if (value != null) fieldDef.apply(settings, value);
-    } else if (fieldDef.isPriorityOrderPicker) {
-      const value = await presentPriorityOrderPicker(settings.behavior.priorityOrder);
-      if (value != null) fieldDef.apply(settings, value);
-    } else if (fieldDef.choices) {
-      const value = await presentChoicePicker(fieldDef);
-      if (value != null) fieldDef.apply(settings, value);
-    } else {
-      const value = await presentTextPrompt(fieldDef, fieldDef.get(settings));
-      if (value != null) {
-        const trimmed = value.trim();
-        if (trimmed || fieldDef.allowBlank) fieldDef.apply(settings, trimmed);
+function needsNativePicker(fieldDef) {
+  return NATIVE_PICKER_KEYS.some((key) => fieldDef[key]);
+}
+
+function escapeHTML(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+}
+
+// Per card: its on/off switch first (when it has one), then its options.
+const CARD_SETTINGS = {
+  "leave-by": ["🏃 Leave-By Alerts", "🅿️ Leave-By Buffer", "⏰ Leave-By Lead Time"],
+  "high-value-event": ["⭐️ High-Value Alerts", "🏷️ High-Value Keywords", "📣 High-Value Display Window"],
+  "rain-incoming": ["☔️ Rain Nowcast", "⏳ Rain Alert Window"],
+  "event-arrival": [],
+  conflict: ["⚠️ Double-Booked Alerts"],
+  "event-weather": ["🌂 Weather at Events"],
+  event: ["🔔 Event Alerts", "📅 Event Lookahead", "📆 Today's Events Only", "🚗 Time-to-Leave Estimate"],
+  "custom-message": ["📣 Custom Message"],
+  commute: ["🚗 Morning Commute", "📅 Work Days"],
+  "commute-home": ["🏠 Commute Home"],
+  geofence: ["🧭 Geofence Alert", "📏 Radius", "🪧 Place Card", "⏳ Place Card Duration"],
+  battery: ["🔌 Battery Alerts", "🔋 Low Battery Threshold", "⚡️ Battery Shortcut"],
+  weather: ["🌧️ Active Precipitation"],
+  "rain-later": ["☂️ Rain Later Today", "💧 Rain Later Threshold"],
+  "air-quality": ["😮‍💨 Air Quality Alerts", "🫁 AQI Threshold"],
+  uv: ["☀️ UV Alerts", "🔆 UV Threshold"],
+  sunset: ["🌇 Sunset Countdown", "⏳ Sunset Lead Time"],
+  holiday: ["🎉 Holiday Greetings"],
+  birthdays: ["🎂 Contacts' Birthdays"],
+  reminders: ["✅ Reminders Due", "⏳ Reminder Lead Time", "⌛️ Reminder Overdue Window"],
+  steps: ["👟 Step Count"],
+  sleep: ["😴 Sleep"],
+  activity: ["🏃 Activity Rings", "🔥 Move Goal"],
+  stocks: ["📈 Market Recap", "💹 Tickers", "⏱️ Display Window"],
+  "temp-swing": ["🌡️ Temp Swing Alert", "↕️ Swing Threshold"],
+  "now-playing": ["🎵 Now Playing"],
+};
+
+const SETTINGS_PAGES = [
+  { id: "lock", title: "Lock Screen", icon: "lock", color: "#5e5ce6", groups: [
+    { fields: ["🌤️ Lock Screen Shows Weather"],
+      footer: "The line above the time shows the top story and each circle the next one about something else. For a second or third circle, set that widget's Parameter to 2 or 3." },
+  ] },
+  { id: "night", title: "Night", icon: "moon", color: "#30307a", groups: [
+    { fields: ["🌙 Wind Down Mode", "🕥 Start Hour", "🕔 End Hour", "🌇 Use Actual Sunset"] },
+    { header: "What it shows", fields: ["💬 Message", "🔋 Charge Reminder", "🪫 Charge Threshold", "📅 Tomorrow Preview", "🌘 Moon Phase Icon", "🌙 Wind Down Shortcut"] },
+  ] },
+  { id: "layout", title: "Layout", icon: "layout", color: "#8e8e93", groups: [
+    { fields: ["🧱 Layout", "✨ Little Moments", "👋 Greeting Hours", "🖼️ Icon Style", "🥵 Feels-Like Temps", "🌅 Morning High", "📊 Progress Bars"] },
+    { header: "Large widget", fields: ["🗒 Agenda on Large Widget", "☑️ Reminder Checklist"] },
+    { header: "Classic layout", classic: true, fields: ["💊 Pill Style", "🩶 Pill Text Color", "🗓️ Show Date", "↔️ Text Alignment"],
+      footer: "These only apply to the Classic layout." },
+  ] },
+  { id: "background", title: "Background", icon: "photo", color: "#30b0c7", groups: [
+    { fields: ["🪟 See-Through Background", "🫥 Hide Glass Edge"] },
+    { header: "Images", fields: ["🎨 Background Image", "🌑 Dark Background Image", "🕥 Dark Hours Start", "🕖 Dark Hours End", "🌇 Use Actual Sunset/Sunrise"] },
+    { header: "Text", fields: ["🌓 Background Text Color", "🔅 Background Dimming", "🖤 Text Shadow"] },
+  ] },
+  { id: "taps", title: "Taps", icon: "hand", color: "#ff9f0a", groups: [
+    { fields: ["👆 Tap to Open", "✅ Tap Actions"],
+      footer: "Tap to Open opens the app a card is about. Tap Actions do something right on the widget: tick off a reminder or birthday, refresh the weather." },
+  ] },
+  { id: "you", title: "You & Places", icon: "person", color: "#34c759", groups: [
+    { fields: ["👤 Your Name", "🎂 Birthday"] },
+    { header: "Places", fields: ["🏠 Home Address", "🏢 Work Address", "🏋️ Gym Address"] },
+    { header: "Units", fields: ["🌡️ Temperature Units", "🌐 Locale"] },
+  ] },
+  { id: "calendars", title: "Calendars", icon: "calendar", color: "#ff3b30", groups: [
+    { fields: ["🗂️ Calendars", "🧑‍💼 Work Schedule Calendar"] },
+  ] },
+  { id: "connections", title: "Connections", icon: "link", color: "#636366", groups: [
+    { header: "Weather", fields: ["🔑 API Key", "🏙️ City ID", "🌦️ Forecast Data", "🌦️ Shortcuts Weather"] },
+    { header: "Shortcuts", fields: ["🚶 Instant Arrival", "🌙 Focus Awareness", "⏰ Next Alarm"] },
+  ] },
+];
+const CARD_TURN_SETTINGS = ["🃏 Secondary Cards", "♻️ Card Rotation", "⏱ Card Hold Time", "😴 Card Rest Time", "🎂 All-Day Card Cutoff", "🧠 Smart Priorities"];
+// Clearer words for a few rows on the page (keyed by the label without its emoji).
+const SETTINGS_PAGE_WORDS = {
+  "Secondary Cards": "Extra Lines Under the Headline",
+  "Card Rotation": "Rest Long-Running Cards",
+  "Card Hold Time": "Time a Card Can Lead",
+  "Card Rest Time": "Rest Time",
+  "All-Day Card Cutoff": "All-Day Cards Lead Until",
+  "Lock Screen Shows Weather": "Apple Weather Is on My Lock Screen",
+};
+const SETTINGS_PAGE_ICONS = {
+  cards: '<rect x="4" y="9" width="16" height="11" rx="2.5"/><path d="M7 6h10M9 3h6"/>',
+  lock: '<rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  moon: '<path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z"/>',
+  layout: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M12 5v14M3 12h9"/>',
+  photo: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="m3 16 5-5 4 4 3-3 6 6"/><circle cx="16" cy="9" r="1.5"/>',
+  hand: '<path d="M9 11V5a1.5 1.5 0 0 1 3 0v5M12 10V4a1.5 1.5 0 0 1 3 0v6M15 10V6a1.5 1.5 0 0 1 3 0v8a6 6 0 0 1-6 6h-1a6 6 0 0 1-5-3l-2-4a1.5 1.5 0 0 1 2.5-1.5L9 13"/>',
+  person: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  link: '<path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"/>',
+  more: '<circle cx="6" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="18" cy="12" r="1.5"/>',
+};
+
+// The card list is the priority order, so it has no row of its own.
+const SETTINGS_REPLACED_ON_PAGE = ["🔢 Priority Order"];
+const SEVERE_SETTINGS = ["🚨 Severe Weather Alerts", "⏱️ Alert Prominent Window"];
+
+function plainSettingLabel(label) {
+  const plain = String(label).replace(/^[^\p{L}\p{N}]+/u, "").trim() || String(label);
+  return SETTINGS_PAGE_WORDS[plain] ?? plain;
+}
+
+function settingsFieldsByLabel() {
+  const byLabel = new Map();
+  SETTINGS_SECTIONS.forEach((section, si) => section.fields.forEach((fieldDef, fi) => {
+    byLabel.set(fieldDef.label, { fieldDef, id: `${si}.${fi}` });
+  }));
+  return byLabel;
+}
+
+function placedSettingLabels() {
+  return new Set([
+    ...Object.values(CARD_SETTINGS).flat(),
+    ...SETTINGS_PAGES.flatMap((page) => page.groups.flatMap((group) => group.fields)),
+    ...CARD_TURN_SETTINGS,
+    ...SEVERE_SETTINGS,
+    ...SETTINGS_REPLACED_ON_PAGE,
+  ]);
+}
+
+// One setting as a row: label (its explanation behind a small ⓘ), then its control on the right.
+function settingRowHTML({ fieldDef, id }, settings, labelText = plainSettingLabel(fieldDef.label), extra = "") {
+  let control;
+  if (isToggleField(fieldDef)) {
+    control = `<input type="checkbox" class="switch" data-id="${id}"${fieldDef.get(settings) === "On" ? " checked" : ""}${extra}>`;
+  } else if (needsNativePicker(fieldDef)) {
+    control = `<button class="pick" data-id="${id}" data-open>${escapeHTML(fieldDisplayValue(fieldDef, settings) || "Set")} <span class="chev">›</span></button>`;
+  } else if (fieldDef.choices) {
+    const current = fieldDef.get(settings);
+    control = `<select data-id="${id}"${extra}>${fieldDef.choices.map((choice) =>
+      `<option${choice === current ? " selected" : ""}>${escapeHTML(choice)}</option>`).join("")}</select>`;
+  } else {
+    const kind = fieldDef.mask ? "password" : "text";
+    const mode = fieldDef.suffix ? ' inputmode="decimal"' : "";
+    const placeholder = ` placeholder="${escapeHTML(fieldDef.emptyLabel ?? "Not set")}"`;
+    control = `<span class="field"><input type="${kind}"${mode}${placeholder} data-id="${id}" value="${escapeHTML(fieldDef.get(settings))}">${fieldDef.suffix ? `<span class="suffix">${escapeHTML(fieldDef.suffix)}</span>` : ""}</span>`;
+  }
+  const info = fieldDef.description ? `<span class="info" data-info>i</span>` : "";
+  const cut = labelText.lastIndexOf(" ");
+  const nameHTML = info && cut > 0
+    ? `${escapeHTML(labelText.slice(0, cut + 1))}<span class="nw">${escapeHTML(labelText.slice(cut + 1))}${info}</span>`
+    : `${escapeHTML(labelText)}${info}`;
+  const note = fieldDef.description ? `<div class="note">${escapeHTML(fieldDef.description)}</div>` : "";
+  const search = `${labelText} ${fieldDef.label} ${fieldDef.description ?? ""}`.toLowerCase();
+  return `<div class="row set" data-search="${escapeHTML(search)}"><div class="lab"><div class="name">${nameHTML}</div>${note}</div>${control}</div>`;
+}
+
+function settingsIconHTML(icon, color, big = false) {
+  return `<span class="ic${big ? " big" : ""}" style="background:${color}"><svg viewBox="0 0 24 24">${SETTINGS_PAGE_ICONS[icon] ?? SETTINGS_PAGE_ICONS.more}</svg></span>`;
+}
+
+function settingsNavRowHTML(target, title, value, icon, color, valueKey = "") {
+  return `<div class="row nav" data-nav="${escapeHTML(target)}">${settingsIconHTML(icon, color)}<div class="lab"><div class="name">${escapeHTML(title)}</div></div><span class="val"${valueKey ? ` data-val="${valueKey}"` : ""}>${escapeHTML(value)}</span><span class="chev">›</span></div>`;
+}
+
+function settingsPageShell(id, title, back, body, right = "") {
+  return `<section class="page" id="p-${escapeHTML(id)}" data-title="${escapeHTML(title)}" hidden>
+<div class="bar"><button class="back" data-back>‹ ${escapeHTML(back)}</button><span class="t">${escapeHTML(title)}</span>${right || "<span></span>"}</div>
+<div class="notice-slot"></div>${body}</section>`;
+}
+
+function settingsGroupHTML(rows, { header = "", footer = "", cls = "" } = {}) {
+  if (!rows) return "";
+  return `<div class="grp${cls ? ` ${cls}` : ""}">${header ? `<p class="hdr">${escapeHTML(header)}</p>` : ""}<div class="box">${rows}</div>${footer ? `<p class="foot">${escapeHTML(footer)}</p>` : ""}</div>`;
+}
+
+// A card's own page: what it does, its switch, then only its options.
+function cardPageHTML(key, label, entries, settings, fixed = false) {
+  const [first, ...rest] = entries;
+  const toggle = first && isToggleField(first.fieldDef) ? first : null;
+  const options = toggle ? rest : entries;
+  const emoji = toggle ? toggle.fieldDef.label.split(" ")[0] : fixed ? "🚨" : "📍";
+  const about = toggle?.fieldDef.description ?? (key === "event-arrival" ? "Shown when you arrive at an event's location." : "");
+  const head = `<div class="box hero"><div class="emoji">${escapeHTML(emoji)}</div><b>${escapeHTML(label)}</b>${about ? `<span>${escapeHTML(about)}</span>` : ""}</div>`;
+  const main = toggle ? settingRowHTML(toggle, settings, "Show This Card", ` data-card="${escapeHTML(key)}"`) : "";
+  const rows = main + options.map((o) => settingRowHTML(o, settings)).join("");
+  const note = fixed ? "Severe weather always comes first when there's an alert." : toggle ? "" : "This card is always on.";
+  return settingsPageShell(`card-${key}`, "", "Cards", `<div class="grp">${head}</div>${settingsGroupHTML(rows, { footer: note })}`);
+}
+
+function cardListRowHTML(key, label, on, fixed = false, extraSearch = "") {
+  const tint = (typeof LEAD_TINTS !== "undefined" && LEAD_TINTS[key]) || (fixed ? "#ff453a" : "#8e8e93");
+  const search = `${label} ${key} ${extraSearch}`.toLowerCase();
+  return `<div class="row card${on ? "" : " off"}" data-key="${escapeHTML(key)}" data-nav="card-${escapeHTML(key)}" data-search="${escapeHTML(search)}">
+<span class="dot" style="background:${tint}"></span><div class="lab"><div class="name">${escapeHTML(label)}</div><div class="offtag">Off</div></div>${
+  fixed ? `<span class="val">Pinned</span>` : `<span class="moves"><button data-move="-1" aria-label="Move up">↑</button><button data-move="1" aria-label="Move down">↓</button></span>`}<span class="chev">›</span></div>`;
+}
+
+function settingsClock(hour) {
+  const h = Number(hour) % 24;
+  return `${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`;
+}
+
+function settingsPageHTML(settings, notice = "", startPage = "main") {
+  const byLabel = settingsFieldsByLabel();
+  const pick = (labels) => labels.map((label) => byLabel.get(label)).filter(Boolean);
+  const rows = (labels) => pick(labels).map((e) => settingRowHTML(e, settings)).join("");
+  const value = (label) => { const e = byLabel.get(label); return e ? e.fieldDef.get(settings) : ""; };
+  const isOn = (key) => {
+    const first = pick(CARD_SETTINGS[key] ?? [])[0];
+    return !first || !isToggleField(first.fieldDef) || first.fieldDef.get(settings) === "On";
+  };
+
+  const order = normalizePriorityOrder(settings.behavior.priorityOrder);
+  const onCount = order.filter(isOn).length;
+  const leftovers = [...byLabel.keys()].filter((label) => !placedSettingLabels().has(label));
+
+  // Main-page values: what each page is set to, at a glance.
+  const b = settings.behavior;
+  const values = {
+    cards: `${onCount} on`,
+    lock: "Line + circle",
+    night: b.windDownEnabled ? `${settingsClock(b.windDownStartHour)} to ${settingsClock(b.windDownEndHour)}` : "Off",
+    layout: value("🧱 Layout") || "",
+    background: b.transparentBackground !== false && supportsTransparentBackground() ? "See-through" : b.backgroundImageEnabled ? "Image" : "None",
+    taps: b.tapToOpenEnabled || b.widgetActionsEnabled !== false ? "On" : "Off",
+    you: settings.user.name && settings.user.name !== "there" ? settings.user.name : "Not set",
+    calendars: settings.location.workScheduleCalendarId ? "Work calendar set" : "All",
+    connections: value("🔑 API Key") ? "Weather, Shortcuts" : "Add a weather key",
+  };
+
+  const nav = (id) => {
+    if (id === "cards") return settingsNavRowHTML("cards", "Cards", values.cards, "cards", "#0a84ff", "cards");
+    const page = SETTINGS_PAGES.find((p) => p.id === id);
+    return settingsNavRowHTML(id, page.title, values[id] ?? "", page.icon, page.color, id === "layout" ? "layout" : "");
+  };
+  const main = `<section class="page" id="p-main" data-title="Settings" hidden>
+<h1>Live Context</h1><p class="lede">${escapeHTML([values.layout, values.background].filter(Boolean).join(" · "))}</p>
+<div class="notice-slot"></div>
+<input type="search" id="q" placeholder="Search settings" autocomplete="off">
+<div id="results" hidden></div>
+<div id="home">
+${settingsGroupHTML(["cards", "lock", "night"].map(nav).join(""))}
+${settingsGroupHTML(["layout", "background", "taps"].map(nav).join(""))}
+${settingsGroupHTML(["you", "calendars", "connections"].map(nav).join(""))}
+${leftovers.length ? settingsGroupHTML(settingsNavRowHTML("more", "More", `${leftovers.length}`, "more", "#8e8e93")) : ""}
+<p class="foot">Changes save as you make them. Swipe down when you're done.</p></div></section>`;
+
+  const cards = settingsPageShell("cards", "Cards", "Settings",
+    settingsGroupHTML(cardListRowHTML("severe-weather", "Severe weather", true, true), { header: "Always first" })
+    + settingsGroupHTML(`<div class="cards">${order.map((key) => cardListRowHTML(key, PRIORITY_LABELS[key] ?? key, isOn(key), false, pick(CARD_SETTINGS[key] ?? []).map((e) => `${plainSettingLabel(e.fieldDef.label)} ${e.fieldDef.description ?? ""}`).join(" "))).join("")}</div>`,
+      { header: "In order · higher wins", footer: "Off cards never show. Tap a card for its options, or Reorder to move it." })
+    + settingsGroupHTML(rows(CARD_TURN_SETTINGS), { header: "Taking turns" }),
+    `<button class="act" data-reorder>Reorder</button>`);
+
+  const pages = SETTINGS_PAGES.map((page) => settingsPageShell(page.id, page.title, "Settings",
+    page.groups.map((group) => settingsGroupHTML(rows(group.fields), {
+      header: group.header, footer: group.footer,
+      cls: group.classic ? `classic-only${values.layout === "Classic" ? "" : " gone"}` : "",
+    })).join(""))).join("");
+
+  const cardPages = cardPageHTML("severe-weather", "Severe weather", pick(SEVERE_SETTINGS), settings, true)
+    + order.map((key) => cardPageHTML(key, PRIORITY_LABELS[key] ?? key, pick(CARD_SETTINGS[key] ?? []), settings)).join("");
+
+  const more = leftovers.length ? settingsPageShell("more", "More", "Settings", settingsGroupHTML(rows(leftovers))) : "";
+
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<style>${SETTINGS_PAGE_CSS}</style></head><body>
+${main}${cards}${pages}${cardPages}${more}
+<script>window.__start = ${JSON.stringify(String(startPage || "main")).replace(/</g, "\\u003c")}; window.__notice = ${JSON.stringify(String(notice || "")).replace(/</g, "\\u003c")};
+${SETTINGS_PAGE_SCRIPT}</script></body></html>`;
+}
+
+const SETTINGS_PAGE_CSS = `
+:root{color-scheme:light dark;--bg:#f2f2f7;--card:#fff;--text:#000;--muted:#8a8a8e;--line:#c6c6c8;--accent:#0a84ff;--field:#e3e3e8;--track:#e9e9eb}
+@media(prefers-color-scheme:dark){:root{--bg:#000;--card:#1c1c1e;--text:#fff;--muted:#8e8e93;--line:#38383a;--field:#1c1c1e;--track:#39393d}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--text);font:17px -apple-system,system-ui;-webkit-text-size-adjust:100%}
+.page{padding:8px 0 48px;min-height:100vh}.page.in{animation:in .22s ease-out}.page.out{animation:out .22s ease-out}
+@keyframes in{from{transform:translateX(30%);opacity:.3}to{transform:none;opacity:1}}
+@keyframes out{from{transform:translateX(-20%);opacity:.3}to{transform:none;opacity:1}}
+h1{font-size:34px;font-weight:700;margin:14px 20px 2px}.lede{color:var(--muted);font-size:15px;margin:0 20px 14px}
+#q{display:block;width:calc(100% - 32px);margin:0 16px 22px;padding:9px 12px;border:0;border-radius:11px;background:var(--field);color:var(--text);font-size:17px;-webkit-appearance:none}
+.bar{position:sticky;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;padding:10px 8px 10px;background:var(--bg)}
+.bar .t{font-weight:600;font-size:17px}.bar button{font:inherit;font-size:17px;color:var(--accent);background:none;border:0;padding:4px 8px;min-width:80px;text-align:left}
+.bar .act{text-align:right}
+.grp{margin:0 16px 24px}.hdr{color:var(--muted);font-size:13px;text-transform:uppercase;letter-spacing:.2px;margin:0 16px 7px}
+.foot{color:var(--muted);font-size:13px;line-height:1.35;margin:8px 16px 0}
+.box{background:var(--card);border-radius:14px;overflow:hidden}
+.row{display:flex;align-items:center;gap:12px;min-height:46px;padding:7px 16px;position:relative}
+.row + .row::before,.cards .row + .row::before{content:"";position:absolute;top:0;left:16px;right:0;height:.5px;background:var(--line)}
+.row.nav + .row.nav::before{left:58px}.cards .row::before{left:38px}
+.lab{flex:1;min-width:0}.name{font-size:17px}.val{color:var(--muted);font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:48%}
+.chev{color:#c4c4c7;font-size:21px;line-height:1;margin-left:2px}
+.ic{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;flex:none}
+.ic svg{width:19px;height:19px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.info{display:inline-grid;place-items:center;width:17px;height:17px;border-radius:50%;border:1.3px solid var(--muted);color:var(--muted);font:600 11px Georgia,serif;margin-left:7px;vertical-align:2px}
+.note{display:none;color:var(--muted);font-size:13px;line-height:1.35;margin-top:4px}.row.open .note{display:block}
+select{font:inherit;font-size:17px;color:var(--muted);background:none;border:0;text-align:right;text-align-last:right;max-width:52%;-webkit-appearance:none;padding-right:2px}
+.pick{font:inherit;font-size:17px;color:var(--muted);background:none;border:0;text-align:right;max-width:55%;padding:0}
+.field{display:flex;align-items:center;gap:4px;flex:0 1 42%;min-width:0}.field input{font:inherit;font-size:17px;color:var(--muted);background:none;border:0;text-align:right;width:100%;min-width:3em}.nw{white-space:nowrap}
+.suffix{color:var(--muted)}
+.switch{appearance:none;-webkit-appearance:none;margin:0;width:51px;height:31px;border-radius:16px;background:var(--track);position:relative;flex:none;transition:background .2s}
+.switch:checked{background:#34c759}.switch::after{content:"";position:absolute;top:2px;left:2px;width:27px;height:27px;border-radius:50%;background:#fff;transition:transform .2s;box-shadow:0 2px 4px #0003}
+.switch:checked::after{transform:translateX(20px)}
+.dot{width:10px;height:10px;border-radius:50%;flex:none}
+.card .offtag{display:none;color:var(--muted);font-size:13px}.card.off .offtag{display:block}.card.off .name,.card.off .dot{opacity:.45}
+.moves{display:none}.reordering .moves{display:flex}.reordering .cards .chev{display:none}
+.moves button{font-size:18px;color:var(--accent);background:none;border:0;padding:4px 9px}
+.hero{display:flex;flex-direction:column;align-items:center;gap:6px;padding:20px 22px 18px;text-align:center}
+.hero .emoji{font-size:44px;line-height:1.1}.hero b{font-size:22px}.hero span{color:var(--muted);font-size:14px;line-height:1.35}
+.notice-slot:not(:empty){margin:0 16px 16px;background:var(--card);border-radius:12px;padding:10px 14px;font-size:15px}
+.gone,[hidden]{display:none!important}
+#results .grp{margin-bottom:18px}`;
+
+// The page's own script (plain JS in the WebView).
+const SETTINGS_PAGE_SCRIPT = `
+window.__queue = []; window.__all = []; window.__waiter = null;
+function send(msg) {
+  __queue.push(msg); __all.push(msg);
+  if (__waiter) { var w = __waiter; __waiter = null; w(JSON.stringify(__queue.splice(0))); }
+}
+function $(sel, root) { return (root || document).querySelector(sel); }
+function $$(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+
+var stack = ["main"];
+function page(id) { return document.getElementById("p-" + id); }
+function show(id, dir) {
+  if (!page(id)) id = "main";
+  $$(".page").forEach(function (p) { p.hidden = true; p.classList.remove("in", "out"); });
+  var p = page(id); p.hidden = false;
+  if (dir) p.classList.add(dir);
+  window.scrollTo(0, 0);
+  send({ id: "nav", value: id });
+}
+function push(id) { if (!page(id)) return; stack.push(id); show(id, "in"); }
+function back() { if (stack.length > 1) stack.pop(); show(stack[stack.length - 1], "out"); }
+
+(function start() {
+  var s = window.__start || "main";
+  if (s.indexOf("card-") === 0 && page(s)) stack = ["main", "cards", s];
+  else if (s !== "main" && page(s)) stack = ["main", s];
+  show(stack[stack.length - 1]);
+  if (window.__notice) { var slot = $(".notice-slot", page(stack[stack.length - 1])); if (slot) slot.textContent = window.__notice; }
+})();
+
+function renumber() {
+  var order = [];
+  $$("#p-cards .cards > .card").forEach(function (c) { order.push(c.dataset.key); });
+  return order;
+}
+function updateCardCount() {
+  var on = $$("#p-cards .cards > .card:not(.off)").length;
+  $$('[data-val="cards"]').forEach(function (v) { v.textContent = on + " on"; });
+}
+
+document.addEventListener("change", function (e) {
+  var el = e.target, id = el.dataset && el.dataset.id;
+  if (!id) return;
+  var value = el.type === "checkbox" ? (el.checked ? "On" : "Off") : el.value;
+  send({ id: id, value: value });
+  $$('[data-id="' + id + '"]').forEach(function (o) {
+    if (o === el) return;
+    if (o.type === "checkbox") o.checked = el.checked; else if ("value" in o && o.tagName !== "BUTTON") o.value = el.value;
+  });
+  if (el.dataset.card) {
+    $$('.card[data-key="' + el.dataset.card + '"]').forEach(function (c) { c.classList.toggle("off", !el.checked); });
+    updateCardCount();
+  }
+  if (el.tagName === "SELECT" && ["Minimal", "Glance", "Classic"].includes(value) && el.closest("#p-layout, #results")) {
+    $$(".classic-only").forEach(function (g) { g.classList.toggle("gone", value !== "Classic"); });
+    $$('[data-val="layout"]').forEach(function (v) { v.textContent = value; });
+  }
+});
+
+document.addEventListener("click", function (e) {
+  var t = e.target;
+  if (t.closest("[data-back]")) { back(); return; }
+  var info = t.closest("[data-info]");
+  if (info) { info.closest(".row").classList.toggle("open"); return; }
+  var b = t.closest("button[data-open]");
+  if (b) { send({ id: b.dataset.id, open: true }); b.textContent = "Opens after you close ›"; return; }
+  var rb = t.closest("[data-reorder]");
+  if (rb) {
+    var on = page("cards").classList.toggle("reordering");
+    rb.textContent = on ? "Done" : "Reorder";
+    return;
+  }
+  var mv = t.closest("[data-move]");
+  if (mv) {
+    var card = mv.closest(".card"), list = card.parentNode, up = mv.dataset.move === "-1";
+    var sib = up ? card.previousElementSibling : card.nextElementSibling;
+    if (sib) { list.insertBefore(up ? card : sib, up ? sib : card); send({ id: "order", value: JSON.stringify(renumber()) }); }
+    return;
+  }
+  if (t.closest("input, select, button")) return;
+  var nav = t.closest("[data-nav]");
+  if (nav) {
+    if (nav.closest(".reordering")) return;
+    $("#q").value = ""; search("");
+    push(nav.dataset.nav);
+  }
+});
+
+// Search: matching rows from every page, under that page's name. Copies of a row
+// carry its data-id, so a change in the results reaches the original too.
+function search(q) {
+  q = q.trim().toLowerCase();
+  var results = $("#results"), home = $("#home");
+  results.innerHTML = "";
+  results.hidden = !q; home.hidden = !!q;
+  if (!q) return;
+  var any = false;
+  $$(".page").forEach(function (p) {
+    if (p.id === "p-main") return;
+    var hits = $$(".row.set, .row.card", p).filter(function (r) { return (r.dataset.search || "").indexOf(q) >= 0; });
+    if (p.id.indexOf("p-card-") === 0) hits = hits.slice(0, 0);
+    if (!hits.length) return;
+    any = true;
+    var grp = document.createElement("div"); grp.className = "grp";
+    grp.innerHTML = '<p class="hdr"></p><div class="box"></div>';
+    grp.firstChild.textContent = p.dataset.title || "";
+    hits.forEach(function (r) { var c = r.cloneNode(true); c.classList.remove("open"); grp.lastChild.appendChild(c); });
+    results.appendChild(grp);
+  });
+  if (!any) results.innerHTML = '<p class="foot">No settings match.</p>';
+}
+$("#q").addEventListener("input", function (e) { search(e.target.value); });
+`;
+
+// Applies one message from the page.
+function applySettingsPageMessage(settings, msg) {
+  // Reordering the card list sends the whole new order.
+  if (msg?.id === "order") {
+    let order;
+    try { order = JSON.parse(msg.value); } catch { return null; }
+    if (!Array.isArray(order)) return null;
+    SETTINGS_SECTIONS.flatMap((section) => section.fields).find((f) => f.isPriorityOrderPicker)
+      ?.apply(settings, normalizePriorityOrder(order));
+    return null;
+  }
+  const [si, fi] = String(msg?.id ?? "").split(".").map(Number);
+  const fieldDef = SETTINGS_SECTIONS[si]?.fields?.[fi];
+  if (!fieldDef) return null;
+  if (msg.open) return needsNativePicker(fieldDef) ? fieldDef : null;
+  if (fieldDef.choices) {
+    if (fieldDef.choices.includes(msg.value)) fieldDef.apply(settings, msg.value);
+  } else if (!needsNativePicker(fieldDef)) {
+    const text = String(msg.value ?? "").trim();
+    if (text || fieldDef.allowBlank) fieldDef.apply(settings, text);
+  }
+  return null;
+}
+
+const SETTINGS_PAGE_NEXT_JS =
+  "if (window.__queue.length) completion(JSON.stringify(window.__queue.splice(0))); else window.__waiter = completion;";
+const SETTINGS_PAGE_READBACK_JS = "JSON.stringify(window.__all)";
+
+async function presentSettingsPage() {
+  const settings = getCurrentSettings();
+  let notice = "";
+  let lastPage = "main";  // the page that was open, so a native picker brings you back to it
+  for (;;) {
+    const view = new WebView();
+    await view.loadHTML(settingsPageHTML(settings, notice, lastPage));
+    let open = true;
+    const closed = view.present(true).then(() => { open = false; });
+    const pickers = [];
+    const take = (json) => {
+      let messages;
+      try { messages = JSON.parse(json); } catch { return; }
+      if (!Array.isArray(messages)) return;
+      for (const msg of messages) {
+        if (msg?.id === "nav") { lastPage = String(msg.value ?? "main"); continue; }
+        const picker = applySettingsPageMessage(settings, msg);
+        if (picker && !pickers.includes(picker)) pickers.push(picker);
       }
+      saveStoredSettings(settings);
+    };
+
+    while (open) {
+      const batch = await Promise.race([
+        view.evaluateJavaScript(SETTINGS_PAGE_NEXT_JS, true).catch(() => null),
+        closed.then(() => null),
+      ]);
+      if (batch == null) break;
+      take(batch);
     }
-    onUpdated();
-  }
+    await closed;
 
-  async function presentCategoryMenu(section) {
-    const table = new UITable();
-    table.showSeparators = true;
-
-    function render() {
-      table.removeAllRows();
-
-      const header = new UITableRow();
-      header.isHeader = true;
-      header.height = 42;
-      const headerCell = header.addText(section.title.toUpperCase());
-      headerCell.titleFont = Font.boldSystemFont(17);
-      headerCell.titleColor = PRIMARY_COLOR;
-      table.addRow(header);
-
-      for (const fieldDef of section.fields) {
-        const row = new UITableRow();
-        row.dismissOnSelect = false;
-        row.height = 56;
-
-        if (isToggleField(fieldDef)) {
-          const isOn = fieldDef.get(settings) === "On";
-
-          const labelCell = row.addText(fieldDef.label);
-          labelCell.titleFont = Font.semiboldSystemFont(17);
-          labelCell.titleColor = PRIMARY_COLOR;
-          labelCell.widthWeight = 80;
-
-          const dotCell = row.addText(isOn ? "🟢" : "🔴");
-          dotCell.titleFont = Font.systemFont(22);
-          dotCell.rightAligned();
-          dotCell.widthWeight = 20;
-        } else {
-          const cell = row.addText(fieldDef.label, fieldDisplayValue(fieldDef, settings));
-          cell.titleFont = Font.semiboldSystemFont(17);
-          cell.titleColor = PRIMARY_COLOR;
-          cell.subtitleFont = Font.systemFont(15);
-          cell.subtitleColor = SECONDARY_COLOR;
-        }
-
-        row.onSelect = () => editField(fieldDef, render);
-        table.addRow(row);
-      }
-
-      table.reload();
+    try {
+      take(await view.evaluateJavaScript(SETTINGS_PAGE_READBACK_JS));
+    } catch (e) {
+      console.warn(`Couldn't read the settings page back (${e}).`);
     }
 
-    render();
-    await table.present(true);
+    if (pickers.length === 0) return;
+    for (const fieldDef of pickers) await editFieldNatively(fieldDef, settings);
+    saveStoredSettings(settings);
+    notice = `Updated ${pickers.map((f) => plainSettingLabel(f.label)).join(", ")}.`;
   }
+}
 
-  const table = new UITable();
-  table.showSeparators = true;
-
-  function render() {
-    table.removeAllRows();
-
-    const header = new UITableRow();
-    header.isHeader = true;
-    header.height = 54;
-    const headerCell = header.addText("Live Context Settings", "Tap a category to customize it.");
-    headerCell.titleFont = Font.boldSystemFont(19);
-    headerCell.subtitleFont = Font.systemFont(15);
-    headerCell.subtitleColor = SECONDARY_COLOR;
-    table.addRow(header);
-
-    for (const section of SETTINGS_SECTIONS) {
-      const row = new UITableRow();
-      row.dismissOnSelect = false;
-      row.height = 64; // fits ~2 lines of subtitle — keep each section's `description` a short one-liner (~50 chars) or it clips here
-
-      const cell = row.addText(section.title, section.description);
-      cell.titleFont = Font.boldSystemFont(18);
-      cell.titleColor = PRIMARY_COLOR;
-      cell.subtitleFont = Font.systemFont(14);
-      cell.subtitleColor = SECONDARY_COLOR;
-
-      row.onSelect = async () => {
-        await presentCategoryMenu(section);
-        render(); // refresh in case anything in that category changed
-      };
-      table.addRow(row);
-    }
-
-    const saveRow = new UITableRow();
-    saveRow.dismissOnSelect = true;
-    saveRow.height = 50;
-    const saveCell = saveRow.addText("Save & Close");
-    saveCell.titleFont = Font.semiboldSystemFont(18);
-    saveCell.titleColor = Color.blue();
-    saveCell.centerAligned();
-    saveRow.onSelect = () => { saved = true; };
-    table.addRow(saveRow);
-
-    const cancelRow = new UITableRow();
-    cancelRow.dismissOnSelect = true;
-    cancelRow.height = 50;
-    const cancelCell = cancelRow.addText("Cancel");
-    cancelCell.titleFont = Font.semiboldSystemFont(18);
-    cancelCell.titleColor = Color.red();
-    cancelCell.centerAligned();
-    cancelRow.onSelect = () => { saved = false; };
-    table.addRow(cancelRow);
-
-    table.reload();
+// The settings page's native pickers, opened after the page is swiped away.
+async function editFieldNatively(fieldDef, settings) {
+  if (fieldDef.isCalendarPicker) {
+    const value = await presentCalendarPicker(settings.behavior.calendarIds);
+    if (value != null) fieldDef.apply(settings, value);
+  } else if (fieldDef.isSingleCalendarPicker) {
+    const value = await presentSingleCalendarPicker(
+      settings.location.workScheduleCalendarId,
+      "Work Schedule Calendar",
+      "Tap the calendar your shifts appear on, or None to turn this off."
+    );
+    if (value !== undefined) fieldDef.apply(settings, value);
+  } else if (fieldDef.isBackgroundImagePicker) {
+    const variant = fieldDef.backgroundImageVariant ?? "light";
+    const currentlyEnabled = variant === "dark" ? settings.behavior.darkBackgroundImageEnabled : settings.behavior.backgroundImageEnabled;
+    const value = await presentBackgroundImagePicker(currentlyEnabled, variant);
+    if (value != null) fieldDef.apply(settings, value);
+  } else if (fieldDef.isWorkDayPicker) {
+    const value = await presentWorkDayPicker(settings.location.workDays);
+    if (value != null) fieldDef.apply(settings, value);
   }
-
-  render();
-  await table.present(true);
-
-  return saved ? settings : null;
 }
 
 // MARK: - Execution
 
+// MARK: - Siri
+
+function spokenDuration(date) {
+  const minutes = Math.max(Math.round((date.getTime() - Date.now()) / 60000), 0);
+  if (minutes < 60) return `${minutes} minute${minutes === 1 ? "" : "s"}`;
+  const hours = Math.floor(minutes / 60), rest = minutes % 60;
+  const h = `${hours} hour${hours === 1 ? "" : "s"}`;
+  return rest ? `${h} and ${rest} minute${rest === 1 ? "" : "s"}` : h;
+}
+
+function spokenSummary(model, settings) {
+  const parts = [];
+  if (model.ambientAlert) parts.push(`${model.ambientAlert}.`);
+  const weather = model.weather
+    ? `It's ${Math.round(model.weather.main.temp)} degrees and ${describeWeather(model.weather).toLowerCase()}.`
+    : null;
+
+  if (model.priority === "default") {
+    const name = settings.user.name && settings.user.name !== "there" ? `, ${settings.user.name}` : "";
+    parts.push(`${getGreeting()}${name}.`);
+    if (weather) parts.push(weather);
+    const next = model.events?.[0];
+    parts.push(next ? `Next up, ${next.title} at ${formatClockTime(next.startDate, settings)}.` : "Nothing else on today.");
+    return parts.join(" ");
+  }
+
+  const lines = accessoryLines(model, settings);
+  if (lines.until) parts.push(`${lines.title} in ${spokenDuration(lines.until)}.`);
+  else parts.push(lines.subtitle ? `${lines.title}. ${lines.subtitle}.` : `${lines.title}.`);
+  if (weather) parts.push(weather);
+  return parts.join(" ");
+}
+
+function completeScript() {
+  flushCache();
+  Script.complete();
+}
+
 async function run() {
-  migrateStorageLayout();
+  await prepareStorage();
 
   if (config.runsInWidget) {
-    Script.setWidget(await createWidget(getCurrentSettings(), config.widgetFamily));
-    Script.complete();
+    if (args.widgetAction) await handleWidgetAction(args.widgetAction, getCurrentSettings());
+    const widget = await createWidget(getCurrentSettings(), config.widgetFamily);
+    if (!renderFailed) setCacheEntry(LAST_GOOD_RENDER_KEY, Date.now());
+    Script.setWidget(widget);
+    completeScript();
     return;
   }
 
-  // The main menu below is Alert-based, which only works when someone is
-  // actually looking at the interactive Scriptable app. Siri invocation
-  // is confirmed to crash it ("Alerts are not supported on Siri");
-  // notifications and the share-sheet action extension are the same
-  // class of non-interactive context, so they're guarded here too rather
-  // than waiting for their own crash reports. None of these can use a
-  // settings menu anyway, so exiting quietly is the correct behavior,
-  // not just a crash workaround.
-  if (config.runsWithSiri || config.runsInNotification || config.runsInActionExtension) {
-    Script.complete();
+  if (args.shortcutParameter != null && applyShortcutInput(args.shortcutParameter)) {
+    completeScript();
     return;
   }
 
-  const choice = await presentMainMenu();
-
-  if (choice === 1) {
-    const updated = await presentSettingsMenu(getCurrentSettings());
-    if (updated) saveStoredSettings(updated);
-    Script.complete();
+  if (config.runsWithSiri) {
+    const settings = getCurrentSettings();
+    const model = await buildWidgetModel(settings, await fetchWeather(settings), false);
+    const text = spokenSummary(model, settings);
+    Speech.speak(text);
+    Script.setShortcutOutput(text);
+    completeScript();
     return;
   }
 
-  if (choice === 2) {
+  if (config.runsInNotification || config.runsInActionExtension) {
+    completeScript();
+    return;
+  }
+
+  let choice = await (isFirstRun() ? firstRunSetup() : presentMainMenu());
+  if (choice === "setup") choice = await firstRunSetup();
+
+  if (choice === "settings") {
+    await presentSettingsPage();
+    completeScript();
+    return;
+  }
+
+  if (choice === "diagnostics") {
     await runDiagnostics();
-    Script.complete();
+    completeScript();
     return;
   }
 
-  if (choice === 3) {
+  if (choice === "permissions") {
     await runPermissionCheck();
-    Script.complete();
+    completeScript();
     return;
   }
 
-  if (choice === 4) {
-    await openTransparentBackgroundTool();
-    Script.complete();
+  if (choice === "background") {
+    await createBackground();
+    completeScript();
     return;
   }
 
-  if (choice !== 0) {
-    Script.complete();
+  if (choice === "dismiss") {
+    await presentDismissMenu();
+    completeScript();
     return;
   }
 
-  const family = await presentPreviewSizeMenu();
+  if (choice === "restore") {
+    const names = Object.keys(activeDismissals()).map((key) => PRIORITY_LABELS[key] ?? key).join(", ");
+    restoreAllCards();
+    const done = new Alert();
+    done.title = "Everything is back";
+    done.message = names ? `${names} can show again.` : "Nothing was hidden.";
+    done.addAction("OK");
+    await done.present();
+    completeScript();
+    return;
+  }
+
+  if (choice === "skip-commute" || choice === "unskip-commute") {
+    const skipping = choice === "skip-commute";
+    setCommuteSkippedToday(skipping);
+    const confirmation = new Alert();
+    confirmation.title = skipping ? "Commute hidden for today" : "Commute restored";
+    confirmation.message = skipping
+      ? "The commute is hidden for the rest of today and comes back tomorrow.\n\nIf you're off on this day every week, change it in Edit Settings → Morning Commute → Work Days."
+      : "The commute can show again today, on your normal schedule.";
+    confirmation.addAction("OK");
+    await confirmation.present();
+    completeScript();
+    return;
+  }
+
+  if (choice !== "preview" && choice !== "preview-medium") {
+    completeScript();
+    return;
+  }
+
+  const family = (choice === "preview-medium" ? "medium" : await presentPreviewSizeMenu());
   if (!family) {
-    Script.complete();
+    completeScript();
     return;
   }
 
   const widget = await createWidget(getCurrentSettings(), family);
-  if (family === "medium") await widget.presentMedium();
-  else if (family === "large") await widget.presentLarge();
-  else if (family === "accessoryRectangular") await widget.presentAccessoryRectangular();
-  else await widget.presentSmall();
+  await widget[`present${family[0].toUpperCase()}${family.slice(1)}`]();
 
-  Script.complete();
+  completeScript();
 }
 
 await run();
